@@ -1,0 +1,6 @@
+.local
+.env*
+!.env.example
+.git
+*.log
+*.tsbuildinfo

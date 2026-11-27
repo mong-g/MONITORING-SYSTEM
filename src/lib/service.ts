@@ -1,0 +1,1004 @@
+import { randomUUID, randomBytes } from 'node:crypto';
+import { all, one, run, transaction, hashPassword } from './db.ts';
+import { today, addDays, shiftBounds, attendanceState, overlaps, type Row } from './domain.ts';
+import { inputError, type InputRule } from './validation.ts';
+import { pruneForNewSchedule } from './retention.ts';
+export class AppError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+function assert(value: unknown, message: string, status = 400): asserts value {
+  if (!value) throw new AppError(message, status);
+}
+function text(value: unknown, field: string, max = 200, required = true) {
+  assert(
+    typeof value === 'string' && value.length <= max && (!required || value.trim().length > 0),
+    `Enter a valid ${field}.`,
+  );
+  return value.trim();
+}
+function date(value: unknown) {
+  const d = text(value, 'date', 10);
+  assert(
+    /^\d{4}-\d{2}-\d{2}$/.test(d) &&
+      Number.isFinite(Date.parse(d)) &&
+      new Date(d).toISOString().slice(0, 10) === d,
+    'Enter a valid date.',
+  );
+  return d;
+}
+function typedText(value: unknown, field: string, rule: InputRule, max: number, required = true) {
+  const result = text(value, field, max, required);
+  const error = inputError(rule, result, field, required);
+  assert(!error, error);
+  return result.normalize('NFC');
+}
+function integer(value: unknown, field: string) {
+  const error = inputError('integer', value, field);
+  assert(!error, error);
+  return Number(value);
+}
+export function requireRole(user: Row, ...roles: string[]) {
+  assert(roles.includes(user.role), 'You do not have permission to perform this action.', 403);
+}
+async function audit(
+  user: Row,
+  action: string,
+  id: string,
+  before: unknown,
+  after: unknown,
+  reason = '',
+) {
+  await run(
+    'INSERT INTO audit_logs VALUES(?,?,?,?,?,?,?,?)',
+    randomUUID(),
+    user.id,
+    action,
+    id,
+    before ? JSON.stringify(before) : null,
+    after ? JSON.stringify(after) : null,
+    reason,
+    new Date().toISOString(),
+  );
+}
+function effectiveSchedule(s: Row, a?: Row) {
+  return a ? { ...s, starts_at: a.scheduled_start, ends_at: a.scheduled_end } : s;
+}
+async function approvedLeave(employeeId: string, schedule: Row | undefined, workDate: string) {
+  const start = schedule?.starts_at || `${workDate}T00:00:00+08:00`;
+  const end = schedule?.ends_at || `${addDays(workDate, 1)}T00:00:00+08:00`;
+  return (
+    await all("SELECT * FROM leave_requests WHERE employee_id=? AND status='approved'", employeeId)
+  ).some((l) =>
+    overlaps(
+      new Date(start).toISOString(),
+      new Date(end).toISOString(),
+      new Date(l.starts_on + 'T00:00:00+08:00').toISOString(),
+      new Date(addDays(l.ends_on, 1) + 'T00:00:00+08:00').toISOString(),
+    ),
+  );
+}
+export async function snapshot(user: Row, selected = today(), now = new Date()) {
+  date(selected);
+  const employees = await all(
+    `SELECT e.id,e.code,e.first_name,e.last_name,e.department_id,e.position,e.active,d.name department FROM employees e JOIN departments d ON d.id=e.department_id ${user.role === 'employee' ? 'WHERE e.id=?' : 'WHERE e.active=1'} ORDER BY e.first_name,e.last_name`,
+    ...(user.role === 'employee' ? [user.employee_id] : []),
+  );
+  const settings = Object.fromEntries(
+    (await all('SELECT key,value FROM system_settings')).map((s) => [s.key, s.value]),
+  );
+  const grace = Number(settings.grace_minutes ?? 5);
+  // Fetch the day's assignments and attendance in batches; query count does not grow per employee.
+  const candidatesAll = await all(
+    `SELECT s.* FROM schedules s JOIN employees e ON e.id=s.employee_id WHERE s.state='published' AND s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? 'AND s.employee_id=?' : 'AND e.active=1'} ORDER BY s.starts_at`,
+    addDays(selected, -1),
+    selected,
+    ...(user.role === 'employee' ? [user.employee_id] : []),
+  );
+  const records = await all(
+    `SELECT a.* FROM attendance_records a JOIN schedules s ON s.id=a.schedule_id WHERE s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? 'AND a.employee_id=?' : ''}`,
+    addDays(selected, -1),
+    selected,
+    ...(user.role === 'employee' ? [user.employee_id] : []),
+  );
+  const attendanceById = new Map(records.map((a) => [a.schedule_id, a]));
+  const approved = await all(
+    `SELECT employee_id,starts_on,ends_on FROM leave_requests WHERE status='approved' ${user.role === 'employee' ? 'AND employee_id=?' : ''}`,
+    ...(user.role === 'employee' ? [user.employee_id] : []),
+  );
+  const onLeave = (employeeId: string, schedule?: Row) =>
+    approved.some(
+      (l) =>
+        l.employee_id === employeeId &&
+        overlaps(
+          schedule?.starts_at || new Date(selected + 'T00:00:00+08:00').toISOString(),
+          schedule?.ends_at || new Date(addDays(selected, 1) + 'T00:00:00+08:00').toISOString(),
+          new Date(l.starts_on + 'T00:00:00+08:00').toISOString(),
+          new Date(addDays(l.ends_on, 1) + 'T00:00:00+08:00').toISOString(),
+        ),
+    );
+  const safeSchedule = (s: Row) => ({
+    id: s.id,
+    employee_id: s.employee_id,
+    work_date: s.work_date,
+    name: s.name,
+    starts_at: s.starts_at,
+    ends_at: s.ends_at,
+    type: s.type,
+    break_minutes: s.break_minutes,
+  });
+  const rows = employees.map((e) => {
+    const candidates = candidatesAll.filter(
+      (s) =>
+        s.employee_id === e.id &&
+        (s.work_date === selected ||
+          s.ends_at > new Date(selected + 'T00:00:00+08:00').toISOString()),
+    );
+    const schedule =
+      candidates.find(
+        (s) =>
+          s.type !== 'day_off' && s.starts_at <= now.toISOString() && s.ends_at > now.toISOString(),
+      ) ||
+      candidates.find((s) => {
+        const a = attendanceById.get(s.id);
+        return s.type !== 'day_off' && s.ends_at <= now.toISOString() && a?.time_in && !a.time_out;
+      }) ||
+      candidates.find((s) => s.type !== 'day_off' && s.starts_at > now.toISOString()) ||
+      candidates.filter((s) => s.work_date === selected).at(-1) ||
+      candidates.at(-1);
+    const attendance = schedule ? attendanceById.get(schedule.id) : undefined;
+    const effective = schedule ? effectiveSchedule(schedule, attendance) : undefined;
+    const state = attendanceState(effective, attendance, onLeave(e.id, effective), now, grace);
+    const shifts = candidates.map((s) => {
+      const a = attendanceById.get(s.id),
+        effective = effectiveSchedule(s, a);
+      return {
+        ...safeSchedule(effective),
+        attendance: a
+          ? {
+              time_in: a.time_in,
+              time_out: a.time_out,
+              source: a.source,
+              verified_at: a.verified_at,
+            }
+          : null,
+        ...attendanceState(effective, a, onLeave(e.id, effective), now, grace),
+      };
+    });
+    return {
+      ...e,
+      schedule: effective ? safeSchedule(effective) : null,
+      attendance: attendance
+        ? {
+            id: attendance.id,
+            time_in: attendance.time_in,
+            time_out: attendance.time_out,
+            source: attendance.source,
+            verified_at: attendance.verified_at,
+            confirmation: attendance.confirmation,
+          }
+        : null,
+      ...state,
+      status: shifts.some((s) => s.status === 'Present') ? 'Present' : state.status,
+      availability: selected === today(now) ? state.availability : 'Historical record',
+      shifts,
+    };
+  });
+  const result: Row = {
+    user: {
+      id: user.id,
+      name: user.name,
+      role: user.role,
+      employee_id: user.employee_id,
+      must_change: user.must_change,
+    },
+    selected,
+    today: today(now),
+    server_time: now.toISOString(),
+    rows,
+    departments: await all('SELECT * FROM departments ORDER BY name'),
+    grace_minutes: grace,
+  };
+  if (user.role !== 'concierge') {
+    result.schedules = await all(
+      `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department,EXISTS(SELECT 1 FROM attendance_records a WHERE a.schedule_id=s.id) attendance_locked FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? "AND s.employee_id=? AND s.state='published'" : ''} ORDER BY s.starts_at`,
+      addDays(selected, -7),
+      addDays(selected, 35),
+      ...(user.role === 'employee' ? [user.employee_id] : []),
+    );
+    result.leaves = await all(
+      `SELECT l.*,e.first_name||' '||e.last_name employee_name,e.code,t.name type_name FROM leave_requests l JOIN employees e ON e.id=l.employee_id JOIN leave_types t ON t.id=l.type_id ${user.role === 'employee' ? 'WHERE l.employee_id=?' : ''} ORDER BY l.submitted_at DESC`,
+      ...(user.role === 'employee' ? [user.employee_id] : []),
+    );
+    result.leave_types = await all('SELECT * FROM leave_types WHERE active=1');
+  }
+  if (user.role === 'admin') {
+    result.employees = await all(
+      'SELECT e.*,u.role,d.name department FROM employees e JOIN departments d ON d.id=e.department_id LEFT JOIN users u ON u.employee_id=e.id ORDER BY e.first_name',
+    );
+    result.templates = await all('SELECT * FROM shift_templates ORDER BY start_time');
+    result.roster_settings = await all('SELECT * FROM department_rosters');
+    result.audit = await all(
+      'SELECT a.id,a.action,a.target_id,a.reason,a.created_at,u.name actor FROM audit_logs a JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 100',
+    );
+    result.retention_settings = {
+      enabled: settings.retention_enabled === '1',
+      months: Number(settings.retention_months || 3),
+      threshold_percent: Number(settings.retention_threshold_percent || 80),
+    };
+  }
+  if (user.role === 'employee') {
+    result.profile = await one(
+      'SELECT code,first_name,last_name,email,contact,position,hired_on FROM employees WHERE id=?',
+      user.employee_id,
+    );
+    result.open_attendance =
+      (await one(
+        'SELECT a.schedule_id,a.time_in,s.name,s.work_date,s.ends_at FROM attendance_records a JOIN schedules s ON s.id=a.schedule_id WHERE a.employee_id=? AND a.time_in IS NOT NULL AND a.time_out IS NULL ORDER BY a.time_in DESC LIMIT 1',
+        user.employee_id,
+      )) || null;
+  }
+  return result;
+}
+export async function mutate(user: Row, action: string, data: Row, now = new Date()): Promise<Row> {
+  assert(!user.must_change, 'Set your own password before continuing.', 403);
+  assert(
+    typeof action === 'string' && data && typeof data === 'object' && !Array.isArray(data),
+    'Invalid form submission.',
+  );
+  const employeeActions = ['attendance.in', 'attendance.out', 'leave.submit', 'profile.save'];
+  const adminActions = [
+    'employee.save',
+    'employee.reset',
+    'department.save',
+    'roster.settings.save',
+    'schedule.save',
+    'schedule.delete',
+    'schedule.state',
+    'attendance.adjust',
+    'leave.assign',
+    'settings.save',
+  ];
+  if (employeeActions.includes(action)) requireRole(user, 'employee');
+  else if (adminActions.includes(action)) requireRole(user, 'admin');
+  else if (action === 'leave.review') requireRole(user, 'admin', 'employee');
+  else throw new AppError('Unknown action.', 404);
+  const requiredIds: Record<string, string[]> = {
+    'employee.save': ['department_id'],
+    'employee.reset': ['id'],
+    'roster.settings.save': ['department_id'],
+    'schedule.save': ['employee_id'],
+    'schedule.delete': ['id'],
+    'schedule.state': ['id'],
+    'attendance.in': ['schedule_id'],
+    'attendance.out': ['schedule_id'],
+    'attendance.adjust': ['schedule_id'],
+    'leave.assign': ['employee_id', 'type_id'],
+    'leave.submit': ['type_id'],
+    'leave.review': ['id'],
+  };
+  for (const key of requiredIds[action] || [])
+    assert(data[key] !== undefined, 'Choose a valid record.');
+  for (const key of ['id', 'employee_id', 'department_id', 'schedule_id', 'type_id']) {
+    if (data[key] !== undefined)
+      assert(
+        typeof data[key] === 'string' && data[key].length > 0 && data[key].length <= 100,
+        'Choose a valid record.',
+      );
+  }
+  return await transaction(async () => {
+    if (action === 'employee.save') {
+      requireRole(user, 'admin');
+      assert(
+        data.role === undefined || data.role === 'employee',
+        'Employee records cannot assign administrator or concierge access.',
+        403,
+      );
+      const id = data.id || randomUUID(),
+        old = data.id ? await one('SELECT * FROM employees WHERE id=?', id) : null;
+      if (data.id) assert(old, 'Employee not found.', 404);
+      const code = typedText(data.code, 'employee ID', 'employee-id', 40),
+        first = typedText(data.first_name, 'first name', 'person-name', 80),
+        last = typedText(data.last_name, 'last name', 'person-name', 80),
+        email = text(data.email, 'email', 200).toLowerCase(),
+        position = typedText(data.position, 'job position', 'letters', 120),
+        contact = typedText(data.contact ?? '', 'contact number', 'contact', 15, false),
+        hired = date(data.hired_on);
+      assert(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Enter a valid email address.');
+      assert(
+        await one('SELECT id FROM departments WHERE id=? AND active=1', data.department_id),
+        'Select an active department.',
+      );
+      const role = 'employee';
+      const active = data.active === false || data.active === 0 ? 0 : 1;
+      if (old) {
+        const account = await one('SELECT * FROM users WHERE employee_id=?', id);
+        assert(account, 'Employee account not found.', 404);
+        assert(
+          account.role === 'employee',
+          'Administrator and concierge accounts cannot be changed through employee management.',
+          403,
+        );
+        await run(
+          'UPDATE employees SET code=?,first_name=?,last_name=?,department_id=?,position=?,email=?,contact=?,hired_on=?,active=? WHERE id=?',
+          code,
+          first,
+          last,
+          data.department_id,
+          position,
+          email,
+          contact,
+          hired,
+          active,
+          id,
+        );
+        await run(
+          'UPDATE users SET email=?,name=?,active=? WHERE employee_id=?',
+          email,
+          `${first} ${last}`,
+          active,
+          id,
+        );
+        if (!active) await run('DELETE FROM sessions WHERE user_id=?', account.id);
+      } else {
+        await run(
+          'INSERT INTO employees VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+          id,
+          code,
+          first,
+          last,
+          data.department_id,
+          position,
+          email,
+          contact,
+          hired,
+          active,
+          now.toISOString(),
+        );
+        const temp = randomBytes(18).toString('base64url');
+        await run(
+          'INSERT INTO users VALUES(?,?,?,?,?,?,?,?)',
+          randomUUID(),
+          email,
+          hashPassword(temp),
+          role,
+          id,
+          `${first} ${last}`,
+          active,
+          1,
+        );
+        await audit(user, 'employee.created', id, null, { code, role, active });
+        return {
+          message:
+            'Employee created. Share the temporary password securely; first sign-in requires a new password.',
+          temporary_password: temp,
+        };
+      }
+      await audit(
+        user,
+        'employee.updated',
+        id,
+        { code: old.code, active: old.active },
+        { code, role, active },
+      );
+      return { message: 'Employee updated.' };
+    }
+    if (action === 'employee.reset') {
+      requireRole(user, 'admin');
+      const e = await one(
+        "SELECT u.id FROM users u WHERE employee_id=? AND role='employee'",
+        data.id,
+      );
+      assert(e, 'Employee account not found.');
+      const password = randomBytes(18).toString('base64url');
+      await run(
+        'UPDATE users SET password_hash=?,must_change=1 WHERE id=?',
+        hashPassword(password),
+        e.id,
+      );
+      await run('DELETE FROM sessions WHERE user_id=?', e.id);
+      await audit(user, 'account.password_reset', data.id, null, null);
+      return {
+        message: 'Temporary password issued. Existing sessions have been revoked.',
+        temporary_password: password,
+      };
+    }
+    if (action === 'department.save') {
+      requireRole(user, 'admin');
+      const name = typedText(data.name, 'department name', 'letters', 100),
+        id = data.id || randomUUID(),
+        active = data.active === false || data.active === 0 ? 0 : 1;
+      const old = await one('SELECT * FROM departments WHERE id=?', id);
+      if (data.id) assert(old, 'Department not found.', 404);
+      if (!active)
+        assert(
+          !(await one('SELECT id FROM employees WHERE department_id=? AND active=1', id)),
+          'Move or deactivate active employees before deactivating this department.',
+        );
+      await run(
+        'INSERT INTO departments VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,active=excluded.active',
+        id,
+        name,
+        active,
+      );
+      await audit(user, 'department.saved', id, old, { name, active });
+      return { message: 'Department saved.' };
+    }
+    if (action === 'roster.settings.save') {
+      requireRole(user, 'admin');
+      assert(
+        await one('SELECT id FROM departments WHERE id=?', data.department_id),
+        'Department not found.',
+        404,
+      );
+      const title = text(data.title || '', 'schedule heading', 160, false),
+        copyLabel = text(data.copy_label || '', 'copy label', 80, false),
+        notes = text(data.notes || '', 'schedule notes', 2000, false);
+      const old = await one(
+        'SELECT * FROM department_rosters WHERE department_id=?',
+        data.department_id,
+      );
+      await run(
+        'INSERT INTO department_rosters VALUES(?,?,?,?,?,?) ON CONFLICT(department_id) DO UPDATE SET title=excluded.title,copy_label=excluded.copy_label,notes=excluded.notes,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+        data.department_id,
+        title,
+        copyLabel,
+        notes,
+        user.id,
+        now.toISOString(),
+      );
+      await audit(user, 'roster.settings.updated', data.department_id, old, {
+        title,
+        copy_label: copyLabel,
+        notes,
+      });
+      return { message: 'Department schedule heading and notes saved.' };
+    }
+    if (action === 'schedule.save') {
+      requireRole(user, 'admin');
+      assert(
+        await one('SELECT id FROM employees WHERE id=? AND active=1', data.employee_id),
+        'Select an active employee.',
+      );
+      const id = data.id || randomUUID(),
+        work = date(data.work_date),
+        type = data.type || 'work',
+        state = data.state || 'published';
+      assert(
+        ['work', 'day_off', 'holiday'].includes(type) &&
+          ['draft', 'published', 'cancelled'].includes(state),
+        'Choose valid schedule options.',
+      );
+      let bounds;
+      try {
+        bounds = shiftBounds(
+          work,
+          type === 'day_off' ? '00:00' : data.start_time,
+          type === 'day_off' ? '00:00' : data.end_time,
+        );
+      } catch {
+        throw new AppError('Enter a valid work date and shift times.');
+      }
+      const old = await one('SELECT * FROM schedules WHERE id=?', id);
+      if (data.id) assert(old, 'Schedule not found.', 404);
+      if (old && (await one('SELECT id FROM attendance_records WHERE schedule_id=?', id)))
+        throw new AppError(
+          'This shift has attendance. Preserve its history and use an attendance adjustment.',
+        );
+      assert(
+        !(await one(
+          "SELECT id FROM schedules WHERE employee_id=? AND id<>? AND state<>'cancelled' AND (((type='day_off' OR ?='day_off') AND work_date=?) OR (type<>'day_off' AND ?<>'day_off' AND starts_at<? AND ends_at>?))",
+          data.employee_id,
+          id,
+          type,
+          work,
+          type,
+          bounds.ends_at,
+          bounds.starts_at,
+        )) || state === 'cancelled',
+        'This assignment overlaps an existing schedule.',
+      );
+      if (
+        type !== 'day_off' &&
+        state !== 'cancelled' &&
+        (await approvedLeave(data.employee_id, bounds, work))
+      )
+        assert(
+          data.acknowledge_leave === true,
+          'This shift conflicts with approved leave. Confirm the conflict to continue.',
+        );
+      const name = text(
+          data.name || (type === 'day_off' ? 'Day Off' : 'Custom Shift'),
+          'shift name',
+          100,
+        ),
+        remarks = text(data.remarks || '', 'remarks', 1000, false),
+        breakMinutes = integer(
+          data.break_minutes === undefined ? 60 : data.break_minutes,
+          'Break duration',
+        );
+      assert(
+        Number.isInteger(breakMinutes) &&
+          breakMinutes >= 0 &&
+          breakMinutes < (Date.parse(bounds.ends_at) - Date.parse(bounds.starts_at)) / 60000,
+        'Break duration must be shorter than the shift.',
+      );
+      const purged =
+        !old && state !== 'cancelled' ? await pruneForNewSchedule(user, id, now) : null;
+      if (old)
+        await run(
+          'UPDATE schedules SET employee_id=?,work_date=?,name=?,starts_at=?,ends_at=?,break_minutes=?,type=?,state=?,remarks=?,updated_at=? WHERE id=?',
+          data.employee_id,
+          work,
+          name,
+          bounds.starts_at,
+          bounds.ends_at,
+          breakMinutes,
+          type,
+          state,
+          remarks,
+          now.toISOString(),
+          id,
+        );
+      else
+        await run(
+          'INSERT INTO schedules VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+          id,
+          data.employee_id,
+          work,
+          name,
+          bounds.starts_at,
+          bounds.ends_at,
+          breakMinutes,
+          type,
+          state,
+          remarks,
+          user.id,
+          now.toISOString(),
+        );
+      await audit(user, 'schedule.saved', id, old, {
+        employee_id: data.employee_id,
+        ...bounds,
+        state,
+      });
+      return {
+        message:
+          (state === 'draft' ? 'Draft saved. Only administrators can see it.' : 'Schedule saved.') +
+          (purged
+            ? ` Oldest completed schedule (${purged.work_date}) and its attendance were permanently removed under your storage policy.`
+            : ''),
+      };
+    }
+    if (action === 'schedule.delete') {
+      requireRole(user, 'admin');
+      const s = await one('SELECT * FROM schedules WHERE id=?', data.id);
+      assert(s, 'Schedule not found.', 404);
+      assert(
+        !(await one('SELECT id FROM attendance_records WHERE schedule_id=?', s.id)),
+        'This shift has recorded attendance. Use attendance corrections to preserve its history.',
+      );
+      if (s.state !== 'cancelled') {
+        await run(
+          "UPDATE schedules SET state='cancelled',updated_at=? WHERE id=?",
+          now.toISOString(),
+          s.id,
+        );
+        await audit(
+          user,
+          'schedule.removed',
+          s.id,
+          s,
+          { ...s, state: 'cancelled' },
+          'Removed from employee scheduling by administrator.',
+        );
+      }
+      return { message: 'Schedule removed from the roster. Its history has been retained.' };
+    }
+    if (action === 'schedule.state') {
+      requireRole(user, 'admin');
+      const s = await one('SELECT * FROM schedules WHERE id=?', data.id);
+      assert(s, 'Schedule not found.', 404);
+      assert(['published', 'cancelled'].includes(data.state), 'Choose a valid schedule state.');
+      assert(
+        !(await one('SELECT id FROM attendance_records WHERE schedule_id=?', s.id)),
+        'A recorded shift cannot be cancelled or republished.',
+      );
+      if (data.state === 'published' && s.type !== 'day_off')
+        assert(
+          !(await approvedLeave(s.employee_id, s, s.work_date)),
+          'Approved leave conflicts with this shift. Edit it to acknowledge the conflict.',
+        );
+      await run(
+        'UPDATE schedules SET state=?,updated_at=? WHERE id=?',
+        data.state,
+        now.toISOString(),
+        s.id,
+      );
+      await audit(user, 'schedule.' + data.state, s.id, { state: s.state }, { state: data.state });
+      return { message: 'Schedule ' + data.state + '.' };
+    }
+    if (action === 'attendance.in' || action === 'attendance.out') {
+      requireRole(user, 'employee');
+      const s = await one(
+        "SELECT * FROM schedules WHERE id=? AND employee_id=? AND state='published' AND type<>'day_off'",
+        data.schedule_id,
+        user.employee_id,
+      );
+      assert(s, 'Assigned shift not found.', 404);
+      const existing = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+      if (action === 'attendance.in') {
+        assert(!existing, 'Attendance is already recorded for this shift.');
+        assert(
+          now.getTime() >= Date.parse(s.starts_at) - 30 * 60000 &&
+            now.getTime() < Date.parse(s.ends_at),
+          'Time In is available from 30 minutes before your shift until it ends.',
+        );
+        assert(
+          !(await one(
+            'SELECT id FROM attendance_records WHERE employee_id=? AND time_in IS NOT NULL AND time_out IS NULL',
+            user.employee_id,
+          )),
+          'A previous attendance record is still open. Time out first or ask an administrator to correct it.',
+        );
+        await run(
+          'INSERT INTO attendance_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+          randomUUID(),
+          s.id,
+          user.employee_id,
+          now.toISOString(),
+          null,
+          null,
+          'self',
+          null,
+          null,
+          '',
+          s.starts_at,
+          s.ends_at,
+        );
+      } else {
+        assert(existing?.time_in, 'Record Time In before recording Time Out.');
+        assert(!existing.time_out, 'Time Out is already recorded.');
+        await run(
+          'UPDATE attendance_records SET time_out=? WHERE id=?',
+          now.toISOString(),
+          existing.id,
+        );
+      }
+      await audit(user, action, s.id, null, { recorded_at: now.toISOString() });
+      return {
+        message:
+          action === 'attendance.in'
+            ? 'Time In recorded. Attendance is self-reported.'
+            : 'Time Out recorded. Your availability is now Off Duty.',
+      };
+    }
+    if (action === 'attendance.adjust') {
+      requireRole(user, 'admin');
+      const reason = text(data.reason, 'correction reason', 1000),
+        s = await one(
+          "SELECT * FROM schedules WHERE id=? AND state='published' AND type<>'day_off'",
+          data.schedule_id,
+        );
+      assert(s, 'Published work shift not found.');
+      const old = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+      assert(
+        ['present', 'absent', 'verify'].includes(data.confirmation),
+        'Choose a valid correction.',
+      );
+      if (data.confirmation === 'verify') {
+        assert(old?.time_in, 'There is no recorded attendance to verify.');
+        await run(
+          'UPDATE attendance_records SET verified_by=?,verified_at=?,remarks=? WHERE id=?',
+          user.id,
+          now.toISOString(),
+          reason,
+          old.id,
+        );
+      } else {
+        assert(
+          data.confirmation !== 'absent' || !old?.time_in || data.clear_times === true,
+          'An employee with Time In cannot be marked absent. Correct the attendance record first.',
+        );
+        const parseTime = (v: unknown) => {
+          if (!v) return null;
+          const parsed = new Date(text(v, 'attendance timestamp', 50));
+          assert(
+            Number.isFinite(parsed.getTime()) && parsed <= now,
+            'Attendance timestamps must be valid and cannot be in the future.',
+          );
+          return parsed.toISOString();
+        };
+        const timeIn =
+            data.clear_times === true
+              ? null
+              : data.time_in
+                ? parseTime(data.time_in)
+                : old?.time_in || null,
+          timeOut =
+            data.clear_times === true
+              ? null
+              : data.time_out
+                ? parseTime(data.time_out)
+                : old?.time_out || null;
+        assert(
+          data.confirmation !== 'absent' || !timeIn,
+          'Absence cannot include a Time In. Clear timestamps explicitly to correct an erroneous record.',
+        );
+        assert(!timeOut || (!!timeIn && timeOut >= timeIn), 'Time Out must follow Time In.');
+        await run(
+          'INSERT INTO attendance_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(schedule_id) DO UPDATE SET time_in=excluded.time_in,time_out=excluded.time_out,confirmation=excluded.confirmation,source=excluded.source,verified_by=excluded.verified_by,verified_at=excluded.verified_at,remarks=excluded.remarks',
+          old?.id || randomUUID(),
+          s.id,
+          s.employee_id,
+          timeIn,
+          timeOut,
+          data.confirmation,
+          'admin',
+          user.id,
+          now.toISOString(),
+          reason,
+          old?.scheduled_start || s.starts_at,
+          old?.scheduled_end || s.ends_at,
+        );
+      }
+      await audit(
+        user,
+        'attendance.adjusted',
+        s.id,
+        old,
+        await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+        reason,
+      );
+      return { message: 'Attendance updated with an audit record.' };
+    }
+    if (action === 'leave.assign') {
+      requireRole(user, 'admin');
+      const employee = await one(
+        'SELECT id FROM employees WHERE id=? AND active=1',
+        data.employee_id,
+      );
+      assert(employee, 'Select an active employee.');
+      assert(
+        employee.id !== user.employee_id,
+        'Another administrator must assign your own approved leave.',
+        403,
+      );
+      const start = date(data.starts_on),
+        end = date(data.ends_on),
+        reason = text(data.reason, 'leave reason', 2000);
+      assert(end >= start, 'End date must be on or after start date.');
+      assert(
+        await one('SELECT id FROM leave_types WHERE id=? AND active=1', data.type_id),
+        'Select a leave type.',
+      );
+      const old = data.id
+        ? await one(
+            "SELECT * FROM leave_requests WHERE id=? AND employee_id=? AND status='approved'",
+            data.id,
+            employee.id,
+          )
+        : null;
+      if (data.id) assert(old, 'Approved leave assignment not found.', 404);
+      assert(
+        !(await one(
+          "SELECT id FROM leave_requests WHERE id<>? AND employee_id=? AND status IN('pending','approved') AND starts_on<=? AND ends_on>=?",
+          old?.id || '',
+          employee.id,
+          end,
+          start,
+        )),
+        'This employee already has pending or approved leave for these dates. Review it in Leave Management.',
+      );
+      const startAt = new Date(start + 'T00:00:00+08:00').toISOString(),
+        endAt = new Date(addDays(end, 1) + 'T00:00:00+08:00').toISOString();
+      const conflicts = await all(
+        "SELECT s.*,EXISTS(SELECT 1 FROM attendance_records a WHERE a.schedule_id=s.id) attendance_locked FROM schedules s WHERE employee_id=? AND state<>'cancelled' AND starts_at<? AND ends_at>?",
+        employee.id,
+        endAt,
+        startAt,
+      );
+      assert(
+        !conflicts.some((s) => s.attendance_locked),
+        'Leave cannot replace shifts with recorded attendance. Review those records in Attendance Monitoring.',
+      );
+      assert(
+        !conflicts.length || data.replace_conflicting_schedules === true,
+        'This leave overlaps scheduled work or OFF days. Confirm replacing overlapping assignments to continue.',
+      );
+      for (const s of conflicts) {
+        await run(
+          "UPDATE schedules SET state='cancelled',updated_at=? WHERE id=?",
+          now.toISOString(),
+          s.id,
+        );
+        await audit(
+          user,
+          'schedule.replaced_by_leave',
+          s.id,
+          s,
+          { ...s, state: 'cancelled' },
+          'Replaced with approved leave by administrator.',
+        );
+      }
+      const id = old?.id || randomUUID();
+      if (old)
+        await run(
+          'UPDATE leave_requests SET type_id=?,starts_on=?,ends_on=?,reason=?,reviewed_by=?,reviewed_at=? WHERE id=?',
+          data.type_id,
+          start,
+          end,
+          reason,
+          user.id,
+          now.toISOString(),
+          id,
+        );
+      else
+        await run(
+          'INSERT INTO leave_requests VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+          id,
+          employee.id,
+          data.type_id,
+          start,
+          end,
+          reason,
+          'approved',
+          now.toISOString(),
+          user.id,
+          now.toISOString(),
+          'Assigned by administrator from employee scheduling.',
+        );
+      await audit(user, old ? 'leave.assignment.updated' : 'leave.assigned', id, old, {
+        employee_id: employee.id,
+        type_id: data.type_id,
+        starts_on: start,
+        ends_on: end,
+        status: 'approved',
+      });
+      return {
+        message: 'Approved leave saved. The roster and employee availability have been updated.',
+      };
+    }
+    if (action === 'leave.submit') {
+      requireRole(user, 'employee');
+      const start = date(data.starts_on),
+        end = date(data.ends_on),
+        reason = text(data.reason, 'leave reason', 2000);
+      assert(end >= start, 'End date must be on or after start date.');
+      assert(start >= today(now), 'New leave requests cannot start in the past.');
+      assert(
+        await one('SELECT id FROM leave_types WHERE id=? AND active=1', data.type_id),
+        'Select a leave type.',
+      );
+      assert(
+        !(await one(
+          "SELECT id FROM leave_requests WHERE employee_id=? AND status IN('pending','approved') AND starts_on<=? AND ends_on>=?",
+          user.employee_id,
+          end,
+          start,
+        )),
+        'You already have pending or approved leave in this date range.',
+      );
+      const id = randomUUID();
+      await run(
+        'INSERT INTO leave_requests VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        id,
+        user.employee_id,
+        data.type_id,
+        start,
+        end,
+        reason,
+        'pending',
+        now.toISOString(),
+        null,
+        null,
+        '',
+      );
+      await audit(user, 'leave.submitted', id, null, {
+        starts_on: start,
+        ends_on: end,
+        status: 'pending',
+      });
+      return {
+        message: 'Leave request submitted for approval. Attendance is unchanged until approval.',
+      };
+    }
+    if (action === 'leave.review') {
+      const l = await one('SELECT * FROM leave_requests WHERE id=?', data.id);
+      assert(l, 'Leave request not found.', 404);
+      if (user.role === 'employee') {
+        assert(
+          l.employee_id === user.employee_id &&
+            l.status === 'pending' &&
+            data.status === 'cancelled',
+          'You may only cancel your own pending leave.',
+          403,
+        );
+      } else {
+        requireRole(user, 'admin');
+        assert(
+          ['approved', 'rejected', 'cancelled'].includes(data.status),
+          'Choose a valid decision.',
+        );
+        assert(
+          l.status === 'pending' || (l.status === 'approved' && data.status === 'cancelled'),
+          'This request has already been reviewed.',
+        );
+        assert(
+          l.employee_id !== user.employee_id,
+          'Another administrator must review your own leave.',
+          403,
+        );
+      }
+      if (data.status === 'approved')
+        assert(
+          !(await one(
+            "SELECT id FROM leave_requests WHERE id<>? AND employee_id=? AND status='approved' AND starts_on<=? AND ends_on>=?",
+            l.id,
+            l.employee_id,
+            l.ends_on,
+            l.starts_on,
+          )),
+          'This conflicts with another approved leave request.',
+        );
+      const note = text(data.review_note || '', 'review note', 1000, false);
+      await run(
+        'UPDATE leave_requests SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=?',
+        data.status,
+        user.id,
+        now.toISOString(),
+        note,
+        l.id,
+      );
+      await audit(
+        user,
+        'leave.' + data.status,
+        l.id,
+        { status: l.status },
+        { status: data.status },
+        note,
+      );
+      return { message: 'Leave request ' + data.status + '.' };
+    }
+    if (action === 'profile.save') {
+      requireRole(user, 'employee');
+      const contact = typedText(data.contact ?? '', 'contact number', 'contact', 15, false);
+      await run('UPDATE employees SET contact=? WHERE id=?', contact, user.employee_id);
+      await audit(user, 'profile.updated', user.employee_id, null, { field: 'contact' });
+      return { message: 'Contact information saved.' };
+    }
+    if (action === 'settings.save') {
+      requireRole(user, 'admin');
+      const grace = integer(data.grace_minutes, 'Grace period');
+      assert(
+        Number.isInteger(grace) && grace >= 0 && grace <= 60,
+        'Grace period must be between 0 and 60 minutes.',
+      );
+      if (data.retention_enabled !== undefined) {
+        assert(typeof data.retention_enabled === 'boolean', 'Choose a valid cleanup option.');
+        const months = integer(data.retention_months, 'History retention months');
+        assert(months >= 3 && months <= 120, 'Keep between 3 and 120 calendar months of history.');
+        for (const [key, value] of [
+          ['retention_enabled', data.retention_enabled ? '1' : '0'],
+          ['retention_months', String(months)],
+        ])
+          await run(
+            'INSERT INTO system_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+            key,
+            value,
+          );
+        await audit(user, 'settings.retention_updated', 'retention', null, {
+          enabled: data.retention_enabled,
+          months,
+          threshold_percent: 80,
+        });
+      }
+      await run("UPDATE system_settings SET value=? WHERE key='grace_minutes'", String(grace));
+      await audit(user, 'settings.updated', 'grace_minutes', null, { value: grace });
+      return { message: 'Attendance grace period updated.' };
+    }
+    throw new AppError('Unknown action.', 404);
+  });
+}

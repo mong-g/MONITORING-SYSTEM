@@ -1,0 +1,39 @@
+{
+  "name": "onyx-staffconnect",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "start": "next start --hostname 127.0.0.1",
+    "seed": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/seed.ts",
+    "create-admin": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/create-admin.ts",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "db:migrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/migrate-postgres.ts",
+    "test:postgres": "node --env-file=.env.pg-test --experimental-strip-types --test tests/service.test.ts tests/security.test.ts tests/retention.test.ts tests/postgres.test.ts",
+    "db:initialize": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/initialize-database.ts",
+    "db:import-sqlite": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/import-sqlite.ts",
+    "db:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/check-database.ts",
+    "create-concierge": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/create-admin.ts --concierge"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "next": "16.4.5",
+    "pg": "^8.23.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "prettier": "^3.10.1",
+    "typescript": "^5.9.3"
+  }
+}

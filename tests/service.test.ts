@@ -1,0 +1,780 @@
+import {configureTestDatabase} from './database-fixture.ts';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+await configureTestDatabase('service');
+const { run, one, all, transaction, hashPassword, verifyPassword } =
+  await import('../src/lib/db.ts');
+const { mutate, snapshot } = await import('../src/lib/service.ts');
+const { shiftBounds } = await import('../src/lib/domain.ts');
+const now = new Date('2026-11-24T04:00:00Z'),
+  dep = randomUUID(),
+  admin = { id: randomUUID(), role: 'admin', name: 'Test Admin', employee_id: null },
+  concierge = { id: randomUUID(), role: 'concierge', name: 'Concierge' };
+await run('INSERT INTO departments VALUES(?,?,1)', dep, 'Testing');
+await run(
+  'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
+  admin.id,
+  'admin@test.example',
+  hashPassword('A long test password'),
+  'admin',
+  null,
+  'Test Admin',
+);
+await run(
+  'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
+  concierge.id,
+  'concierge@test.example',
+  hashPassword('Another test password'),
+  'concierge',
+  null,
+  'Concierge',
+);
+const leaveType = randomUUID();
+await run('INSERT INTO leave_types VALUES(?,?,1)', leaveType, 'Personal Leave');
+async function employee() {
+  const id = randomUUID(),
+    code = randomUUID(),
+    email = code + '@test.example';
+  await mutate(
+    admin,
+    'employee.save',
+    {
+      code,
+      first_name: 'Test',
+      last_name: 'Employee',
+      email,
+      department_id: dep,
+      position: 'Tester',
+      hired_on: '2026-01-01',
+    },
+    now,
+  );
+  const user = await one('SELECT * FROM users WHERE email=?', email);
+  await run('UPDATE users SET must_change=0 WHERE id=?', user.id);
+  return { ...user, must_change: 0 };
+}
+async function schedule(e: any, extra: any = {}) {
+  await mutate(
+    admin,
+    'schedule.save',
+    {
+      employee_id: e.employee_id,
+      work_date: '2026-11-24',
+      start_time: '08:00',
+      end_time: '17:00',
+      ...extra,
+    },
+    now,
+  );
+  return await one(
+    'SELECT * FROM schedules WHERE employee_id=? ORDER BY updated_at DESC',
+    e.employee_id,
+  );
+}
+test('password hashes use unique salts and verify securely', () => {
+  const h = hashPassword('test-password');
+  assert(verifyPassword('test-password', h));
+  assert(!verifyPassword('incorrect', h));
+  assert.notEqual(h, hashPassword('test-password'));
+});
+test('employee creation persists account and requires password setup', async () => {
+  const e = await employee();
+  assert.equal((await one('SELECT role FROM users WHERE id=?', e.id)).role, 'employee');
+  assert(await one('SELECT id FROM employees WHERE id=?', e.employee_id));
+});
+test('invalid employee field types cannot be saved and leave the employee and account unchanged', async () => {
+  const e = await employee();
+  const before = await one('SELECT * FROM employees WHERE id=?', e.employee_id);
+  for (const invalid of [
+    { first_name: 'Test123' },
+    { last_name: 'Employee9' },
+    { contact: '0912abc6789' },
+    { position: 'Technician123' },
+    { code: 'IT@001' },
+  ]) {
+    await assert.rejects(
+      async () => await mutate(admin, 'employee.save', { ...before, ...invalid }, now),
+    );
+    assert.deepEqual(await one('SELECT * FROM employees WHERE id=?', e.employee_id), before);
+  }
+  await mutate(
+    admin,
+    'employee.save',
+    { ...before, first_name: 'José', contact: '09123456789' },
+    now,
+  );
+  assert.equal(
+    (await one('SELECT contact FROM employees WHERE id=?', e.employee_id)).contact,
+    '09123456789',
+  );
+  assert.equal((await one('SELECT name FROM users WHERE id=?', e.id)).name, 'José Employee');
+});
+test('numeric traps reject malformed minute values without writing changes', async () => {
+  const e = await employee();
+  for (const value of ['', ' ', '1e1', '1.5', '-1', true, null, {}, []]) {
+    await assert.rejects(
+      async () => await schedule(e, { break_minutes: value }),
+      /whole numbers|Enter Break/,
+    );
+    await assert.rejects(
+      async () => await mutate(admin, 'settings.save', { grace_minutes: value }, now),
+      /whole numbers|Enter Grace/,
+    );
+  }
+  assert.equal(
+    (await one('SELECT count(*) n FROM schedules WHERE employee_id=?', e.employee_id)).n,
+    0,
+  );
+  await assert.rejects(
+    async () => await mutate(admin, 'settings.save', { grace_minutes: '61' }, now),
+    /between 0 and 60/,
+  );
+  await schedule(e, { break_minutes: '30' });
+  assert.equal(
+    (await one('SELECT break_minutes FROM schedules WHERE employee_id=?', e.employee_id))
+      .break_minutes,
+    30,
+  );
+});
+test('department and employee profile validation also applies on the server', async () => {
+  const count = (await one('SELECT count(*) n FROM departments')).n;
+  await assert.rejects(
+    async () => await mutate(admin, 'department.save', { name: 'BAR123' }, now),
+    /without numbers/,
+  );
+  assert.equal((await one('SELECT count(*) n FROM departments')).n, count);
+  const e = await employee();
+  await assert.rejects(
+    async () => await mutate(e, 'profile.save', { contact: 'phone123' }, now),
+    /digits only/,
+  );
+  assert.equal((await one('SELECT contact FROM employees WHERE id=?', e.employee_id)).contact, '');
+  await assert.rejects(
+    async () => await schedule(e, { start_time: 'bad' }),
+    /valid work date and shift times/,
+  );
+  await assert.rejects(
+    async () => await mutate(admin, 'settings.save', [] as any, now),
+    /Invalid form submission/,
+  );
+});
+test('employee management cannot assign privileged roles on create or edit', async () => {
+  const e = await employee();
+  const record = await one('SELECT * FROM employees WHERE id=?', e.employee_id);
+  const count = (await one('SELECT count(*) n FROM employees')).n;
+  for (const role of ['admin', 'concierge']) {
+    await assert.rejects(
+      async () =>
+        await mutate(
+          admin,
+          'employee.save',
+          {
+            ...record,
+            id: undefined,
+            code: randomUUID(),
+            email: randomUUID() + '@test.example',
+            role,
+          },
+          now,
+        ),
+      /cannot assign administrator or concierge/,
+    );
+    await assert.rejects(
+      async () => await mutate(admin, 'employee.save', { ...record, role }, now),
+      /cannot assign administrator or concierge/,
+    );
+  }
+  assert.equal((await one('SELECT count(*) n FROM employees')).n, count);
+  assert.equal((await one('SELECT role FROM users WHERE id=?', e.id)).role, 'employee');
+  await mutate(admin, 'employee.save', { ...record, first_name: 'Updated' }, now);
+  assert.equal(
+    (await one('SELECT first_name FROM employees WHERE id=?', e.employee_id)).first_name,
+    'Updated',
+  );
+  assert.equal((await one('SELECT role FROM users WHERE id=?', e.id)).role, 'employee');
+});
+test('all mutation categories reject concierge', async () => {
+  for (const action of [
+    'employee.save',
+    'employee.reset',
+    'department.save',
+    'roster.settings.save',
+    'schedule.save',
+    'schedule.delete',
+    'schedule.state',
+    'attendance.in',
+    'attendance.out',
+    'attendance.adjust',
+    'leave.submit',
+    'leave.assign',
+    'settings.save',
+    'profile.save',
+  ])
+    await assert.rejects(async () => await mutate(concierge, action, {}, now), /permission/);
+});
+test('department roster headings persist separately with admin-only access', async () => {
+  await mutate(
+    admin,
+    'roster.settings.save',
+    {
+      department_id: dep,
+      title: 'Custom department working schedule',
+      copy_label: 'OPERATIONS COPY',
+      notes: 'Important staffing note.',
+    },
+    now,
+  );
+  const saved = (await snapshot(admin, '2026-11-24', now)).roster_settings.find(
+    (r: any) => r.department_id === dep,
+  );
+  assert.equal(saved.title, 'Custom department working schedule');
+  assert.equal(saved.notes, 'Important staffing note.');
+  const e = await employee();
+  await assert.rejects(
+    async () =>
+      await mutate(e, 'roster.settings.save', { department_id: dep, title: 'Forbidden' }, now),
+    /permission/,
+  );
+  assert.equal((await snapshot(e, '2026-11-24', now)).roster_settings, undefined);
+  assert.equal((await snapshot(concierge, '2026-11-24', now)).roster_settings, undefined);
+  await assert.rejects(
+    async () =>
+      await mutate(
+        admin,
+        'roster.settings.save',
+        { department_id: dep, title: 'x'.repeat(161) },
+        now,
+      ),
+    /heading/,
+  );
+});
+test('night duty may finish on an OFF work date but new shifts cannot start that date', async () => {
+  const e = await employee();
+  const night = await schedule(e, {
+    work_date: '2026-11-23',
+    start_time: '22:00',
+    end_time: '07:00',
+  });
+  await schedule(e, { work_date: '2026-11-24', type: 'day_off' });
+  await mutate(e, 'attendance.in', { schedule_id: night.id }, new Date('2026-11-23T14:00:00Z'));
+  const current = (
+    await snapshot(concierge, '2026-11-24', new Date('2026-11-23T17:00:00Z'))
+  ).rows.find((r: any) => r.id === e.employee_id);
+  assert.equal(current.availability, 'Currently On Duty');
+  await assert.rejects(
+    async () => await schedule(e, { start_time: '14:00', end_time: '23:00' }),
+    /overlaps/,
+  );
+  await assert.rejects(
+    async () =>
+      await run(
+        'INSERT INTO schedules SELECT ?,employee_id,work_date,name,starts_at,ends_at,break_minutes,type,state,remarks,created_by,updated_at FROM schedules WHERE employee_id=? AND type=?',
+        randomUUID(),
+        e.employee_id,
+        'day_off',
+      ),
+    /overlaps/,
+  );
+  const next = (await snapshot(concierge, '2026-11-24', now)).rows.find(
+    (r: any) => r.id === e.employee_id,
+  );
+  // A night shift without Time Out stays unconfirmed after its end, never on duty.
+  assert.notEqual(next.availability, 'Currently On Duty');
+});
+test('editing a roster cell changes the existing assignment without self-overlap', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await mutate(
+    admin,
+    'schedule.save',
+    {
+      id: s.id,
+      employee_id: e.employee_id,
+      work_date: '2026-11-24',
+      start_time: '14:00',
+      end_time: '23:00',
+      type: 'work',
+      name: 'Afternoon Shift',
+    },
+    now,
+  );
+  let updated = await one('SELECT * FROM schedules WHERE id=?', s.id);
+  assert.equal(updated.starts_at, shiftBounds('2026-11-24', '14:00', '23:00').starts_at);
+  await mutate(
+    admin,
+    'schedule.save',
+    {
+      id: s.id,
+      employee_id: e.employee_id,
+      work_date: '2026-11-24',
+      type: 'day_off',
+      name: 'Day Off',
+    },
+    now,
+  );
+  updated = await one('SELECT * FROM schedules WHERE id=?', s.id);
+  assert.equal(updated.type, 'day_off');
+  assert.equal(
+    (await one('SELECT count(*) n FROM schedules WHERE employee_id=?', e.employee_id)).n,
+    1,
+  );
+});
+test('schedule removal preserves history and allows a replacement assignment', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await assert.rejects(
+    async () => await mutate(e, 'schedule.delete', { id: s.id }, now),
+    /permission/,
+  );
+  await mutate(admin, 'schedule.delete', { id: s.id }, now);
+  assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'cancelled');
+  assert(
+    await one("SELECT id FROM audit_logs WHERE target_id=? AND action='schedule.removed'", s.id),
+  );
+  await schedule(e, { start_time: '08:00', end_time: '17:00' });
+  const replacement = await one(
+    "SELECT * FROM schedules WHERE employee_id=? AND state<>'cancelled'",
+    e.employee_id,
+  );
+  assert.equal(
+    (
+      await one(
+        "SELECT count(*) n FROM schedules WHERE employee_id=? AND state<>'cancelled'",
+        e.employee_id,
+      )
+    ).n,
+    1,
+  );
+  assert.notEqual(replacement.id, s.id);
+});
+test('recorded attendance blocks schedule removal', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await mutate(e, 'attendance.in', { schedule_id: s.id }, now);
+  await assert.rejects(
+    async () => await mutate(admin, 'schedule.delete', { id: s.id }, now),
+    /recorded attendance/,
+  );
+  assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'published');
+});
+test('administrator leave assignment requires confirmed replacement and updates availability', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  const assignment = {
+    employee_id: e.employee_id,
+    type_id: leaveType,
+    starts_on: '2026-11-24',
+    ends_on: '2026-11-24',
+    reason: 'Private administrator leave reason.',
+  };
+  await assert.rejects(async () => await mutate(e, 'leave.assign', assignment, now), /permission/);
+  await assert.rejects(
+    async () => await mutate(admin, 'leave.assign', assignment, now),
+    /Confirm replacing/,
+  );
+  assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'published');
+  assert.equal(
+    (await one('SELECT count(*) n FROM leave_requests WHERE employee_id=?', e.employee_id)).n,
+    0,
+  );
+  await mutate(admin, 'leave.assign', { ...assignment, replace_conflicting_schedules: true }, now);
+  const leave = await one('SELECT * FROM leave_requests WHERE employee_id=?', e.employee_id);
+  assert.equal(leave.status, 'approved');
+  assert.equal(leave.reviewed_by, admin.id);
+  assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'cancelled');
+  const view = await snapshot(concierge, '2026-11-24', now);
+  assert.equal(view.rows.find((r: any) => r.id === e.employee_id).status, 'On Leave');
+  assert(!JSON.stringify(view).includes(assignment.reason));
+  await mutate(
+    admin,
+    'leave.assign',
+    { ...assignment, id: leave.id, starts_on: '2026-11-25', ends_on: '2026-11-26' },
+    now,
+  );
+  assert.equal(
+    (await one('SELECT count(*) n FROM leave_requests WHERE employee_id=?', e.employee_id)).n,
+    1,
+  );
+  assert.equal(
+    (await one('SELECT starts_on FROM leave_requests WHERE id=?', leave.id)).starts_on,
+    '2026-11-25',
+  );
+  await mutate(admin, 'leave.review', { id: leave.id, status: 'cancelled' }, now);
+  assert.equal(
+    (await one('SELECT status FROM leave_requests WHERE id=?', leave.id)).status,
+    'cancelled',
+  );
+  assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'cancelled');
+});
+test('approved leave cannot replace recorded attendance or pending leave requests', async () => {
+  const e = await employee(),
+    s = await schedule(e),
+    values = {
+      employee_id: e.employee_id,
+      type_id: leaveType,
+      starts_on: '2026-11-24',
+      ends_on: '2026-11-24',
+      reason: 'Approved leave.',
+      replace_conflicting_schedules: true,
+    };
+  await mutate(e, 'attendance.in', { schedule_id: s.id }, now);
+  await assert.rejects(
+    async () => await mutate(admin, 'leave.assign', values, now),
+    /recorded attendance/,
+  );
+  assert.equal(
+    (await one('SELECT count(*) n FROM leave_requests WHERE employee_id=?', e.employee_id)).n,
+    0,
+  );
+  assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'published');
+  const other = await employee();
+  await mutate(
+    other,
+    'leave.submit',
+    {
+      type_id: leaveType,
+      starts_on: '2026-11-24',
+      ends_on: '2026-11-24',
+      reason: 'Pending request.',
+    },
+    now,
+  );
+  await assert.rejects(
+    async () =>
+      await mutate(admin, 'leave.assign', { ...values, employee_id: other.employee_id }, now),
+    /pending or approved/,
+  );
+  assert.equal(
+    (await one('SELECT status FROM leave_requests WHERE employee_id=?', other.employee_id)).status,
+    'pending',
+  );
+});
+test('confirmed leave replacement includes an overlapping previous night shift', async () => {
+  const e = await employee(),
+    s = await schedule(e, { work_date: '2026-11-23', start_time: '22:00', end_time: '07:00' });
+  await mutate(
+    admin,
+    'leave.assign',
+    {
+      employee_id: e.employee_id,
+      type_id: leaveType,
+      starts_on: '2026-11-24',
+      ends_on: '2026-11-24',
+      reason: 'Approved day leave.',
+      replace_conflicting_schedules: true,
+    },
+    now,
+  );
+  assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'cancelled');
+});
+test('employees cannot administer schedules or other accounts', async () => {
+  const e = await employee();
+  await assert.rejects(async () => await mutate(e, 'schedule.save', {}, now), /permission/);
+  await assert.rejects(async () => await mutate(e, 'employee.save', {}, now), /permission/);
+});
+test('duplicate employee IDs are rejected and no partial account is created', async () => {
+  const e = await employee(),
+    old = await one('SELECT * FROM employees WHERE id=?', e.employee_id),
+    n = (await one('SELECT count(*) n FROM users')).n;
+  await assert.rejects(
+    async () =>
+      await mutate(
+        admin,
+        'employee.save',
+        { ...old, id: undefined, email: randomUUID() + '@test.example' },
+        now,
+      ),
+    /unique/i,
+  );
+  assert.equal((await one('SELECT count(*) n FROM users')).n, n);
+});
+test('schedule overlap prevented by service and database', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await assert.rejects(
+    async () => await schedule(e, { start_time: '16:00', end_time: '23:00' }),
+    /overlaps/,
+  );
+  await assert.rejects(
+    async () =>
+      await run(
+        'INSERT INTO schedules SELECT ?,employee_id,work_date,name,starts_at,ends_at,break_minutes,type,state,remarks,created_by,updated_at FROM schedules WHERE id=?',
+        randomUUID(),
+        s.id,
+      ),
+    /overlaps/,
+  );
+});
+test('drafts are hidden from employee and concierge snapshots', async () => {
+  const e = await employee();
+  await schedule(e, { state: 'draft' });
+  assert.equal((await snapshot(e, '2026-11-24', now)).schedules.length, 0);
+  assert.equal(
+    (await snapshot(concierge, '2026-11-24', now)).rows.find((r: any) => r.id === e.employee_id)
+      .schedule,
+    null,
+  );
+});
+test('overnight duty appears on next day and clears after Time Out', async () => {
+  const e = await employee(),
+    s = await schedule(e, { work_date: '2026-11-23', start_time: '22:00', end_time: '06:00' }),
+    night = new Date('2026-11-23T16:00:00Z');
+  await mutate(e, 'attendance.in', { schedule_id: s.id }, night);
+  let r = (await snapshot(concierge, '2026-11-24', night)).rows.find(
+    (r: any) => r.id === e.employee_id,
+  );
+  assert.equal(r.availability, 'Currently On Duty');
+  await mutate(e, 'attendance.out', { schedule_id: s.id }, new Date('2026-11-23T17:00:00Z'));
+  r = (await snapshot(concierge, '2026-11-24', new Date('2026-11-23T18:00:00Z'))).rows.find(
+    (r: any) => r.id === e.employee_id,
+  );
+  assert.equal(r.status, 'Present');
+  assert.equal(r.availability, 'Off Duty');
+});
+test('duplicate Time In and Time Out are prevented; timestamps come from server', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await mutate(e, 'attendance.in', { schedule_id: s.id, time_in: '1900-01-01' }, now);
+  assert.equal(
+    (await one('SELECT time_in FROM attendance_records WHERE schedule_id=?', s.id)).time_in,
+    now.toISOString(),
+  );
+  await assert.rejects(
+    async () => await mutate(e, 'attendance.in', { schedule_id: s.id }, now),
+    /already recorded/,
+  );
+  await mutate(e, 'attendance.out', { schedule_id: s.id }, now);
+  await assert.rejects(
+    async () => await mutate(e, 'attendance.out', { schedule_id: s.id }, now),
+    /already recorded/,
+  );
+});
+test('employee cannot time in for another employee', async () => {
+  const a = await employee(),
+    b = await employee(),
+    s = await schedule(a);
+  await assert.rejects(
+    async () => await mutate(b, 'attendance.in', { schedule_id: s.id }, now),
+    /not found/,
+  );
+});
+test('pending leave does not change attendance; approved leave does', async () => {
+  const e = await employee();
+  await schedule(e);
+  await mutate(
+    e,
+    'leave.submit',
+    {
+      type_id: leaveType,
+      starts_on: '2026-11-24',
+      ends_on: '2026-11-24',
+      reason: 'Private medical information',
+    },
+    now,
+  );
+  let r = (await snapshot(concierge, '2026-11-24', now)).rows.find(
+    (r: any) => r.id === e.employee_id,
+  );
+  assert.equal(r.status, 'Unconfirmed');
+  const l = await one('SELECT id FROM leave_requests WHERE employee_id=?', e.employee_id);
+  await mutate(admin, 'leave.review', { id: l.id, status: 'approved' }, now);
+  r = (await snapshot(concierge, '2026-11-24', now)).rows.find((r: any) => r.id === e.employee_id);
+  assert.equal(r.status, 'On Leave');
+});
+test('concierge payload excludes confidential fields, account data and leave reasons', async () => {
+  const d = await snapshot(concierge, '2026-11-24', now),
+    json = JSON.stringify(d);
+  assert(!d.leaves && !d.employees && !d.audit && !d.profile);
+  for (const key of [
+    'Private medical information',
+    'password_hash',
+    'contact',
+    'email',
+    'remarks',
+    'created_by',
+  ])
+    assert(!json.includes('"' + key + '"') && !json.includes('Private medical information'));
+});
+test('employees only receive their own profile, schedules and leave', async () => {
+  const e = await employee();
+  await schedule(e);
+  const d = await snapshot(e, '2026-11-24', now);
+  assert.equal(d.rows.length, 1);
+  assert.equal(d.rows[0].id, e.employee_id);
+  assert(d.schedules.every((s: any) => s.employee_id === e.employee_id));
+});
+test('leave conflicts are rejected; approved leave schedule conflict requires acknowledgment', async () => {
+  const e = await employee();
+  await mutate(
+    e,
+    'leave.submit',
+    {
+      type_id: leaveType,
+      starts_on: '2026-11-25',
+      ends_on: '2026-11-26',
+      reason: 'Personal leave',
+    },
+    now,
+  );
+  await assert.rejects(
+    async () =>
+      await mutate(
+        e,
+        'leave.submit',
+        { type_id: leaveType, starts_on: '2026-11-26', ends_on: '2026-11-27', reason: 'Overlap' },
+        now,
+      ),
+    /already have/,
+  );
+  const l = await one('SELECT id FROM leave_requests WHERE employee_id=?', e.employee_id);
+  await mutate(admin, 'leave.review', { id: l.id, status: 'approved' }, now);
+  await assert.rejects(
+    async () => await schedule(e, { work_date: '2026-11-25' }),
+    /conflicts with approved leave/,
+  );
+  await schedule(e, { work_date: '2026-11-25', acknowledge_leave: true });
+});
+test('absence requires a correction reason and time-in cannot become absence', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await assert.rejects(
+    async () =>
+      await mutate(
+        admin,
+        'attendance.adjust',
+        { schedule_id: s.id, confirmation: 'absent', reason: '' },
+        now,
+      ),
+    /reason/,
+  );
+  await mutate(e, 'attendance.in', { schedule_id: s.id }, now);
+  await assert.rejects(
+    async () =>
+      await mutate(
+        admin,
+        'attendance.adjust',
+        { schedule_id: s.id, confirmation: 'absent', reason: 'Wrong employee' },
+        now,
+      ),
+    /cannot be marked absent/,
+  );
+});
+test('attendance history blocks schedule editing and preserves scheduled timestamps', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await mutate(e, 'attendance.in', { schedule_id: s.id }, now);
+  await assert.rejects(
+    async () =>
+      await mutate(
+        admin,
+        'schedule.save',
+        { ...s, id: s.id, start_time: '09:00', end_time: '18:00' },
+        now,
+      ),
+    /Preserve its history/,
+  );
+  assert.equal(
+    (await one('SELECT scheduled_start FROM attendance_records WHERE schedule_id=?', s.id))
+      .scheduled_start,
+    s.starts_at,
+  );
+});
+test('historical dates suppress current availability', async () => {
+  const e = await employee();
+  await schedule(e);
+  assert.equal(
+    (await snapshot(concierge, '2026-11-24', new Date('2026-11-25T04:00:00Z'))).rows.find(
+      (r: any) => r.id === e.employee_id,
+    ).availability,
+    'Historical record',
+  );
+});
+test('last year schedules remain retrievable after new schedules and employee deactivation', async () => {
+  const e = await employee();
+  const old = await schedule(e, {
+    work_date: '2025-11-26',
+    start_time: '06:00',
+    end_time: '15:00',
+  });
+  await schedule(e, { work_date: '2026-11-26', start_time: '14:00', end_time: '23:00' });
+  const record = await one('SELECT * FROM employees WHERE id=?', e.employee_id);
+  await mutate(admin, 'employee.save', { ...record, active: false }, now);
+  const historical = await snapshot(admin, '2025-11-26', now);
+  const saved = historical.schedules.find((s: any) => s.id === old.id);
+  assert(saved);
+  assert.equal(saved.work_date, '2025-11-26');
+  assert.equal(saved.starts_at, old.starts_at);
+  assert(historical.employees.some((r: any) => r.id === e.employee_id && r.active === 0));
+  assert.equal(
+    (await one('SELECT count(*) n FROM schedules WHERE employee_id=?', e.employee_id)).n,
+    2,
+  );
+});
+test('audit history cannot be updated or deleted', async () => {
+  const a = await one('SELECT id FROM audit_logs LIMIT 1');
+  await assert.rejects(
+    async () => await run("UPDATE audit_logs SET action='tampered' WHERE id=?", a.id),
+    /immutable/,
+  );
+  await assert.rejects(
+    async () => await run('DELETE FROM audit_logs WHERE id=?', a.id),
+    /immutable/,
+  );
+});
+test('transaction rollback preserves database consistency', async () => {
+  const id = randomUUID();
+  await assert.rejects(
+    async () =>
+      await transaction(async () => {
+        await run('INSERT INTO departments VALUES(?,?,1)', id, 'Rollback test');
+        throw Error('rollback');
+      }),
+  );
+  assert.equal(await one('SELECT * FROM departments WHERE id=?', id), undefined);
+});
+test('database department deactivation protects active employees', async () => {
+  await assert.rejects(
+    async () =>
+      await mutate(admin, 'department.save', { id: dep, name: 'Testing', active: false }, now),
+    /active employees/,
+  );
+});
+test('explicit correction can clear mistaken timestamps while retaining original audit values', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await mutate(e, 'attendance.in', { schedule_id: s.id }, now);
+  await mutate(
+    admin,
+    'attendance.adjust',
+    {
+      schedule_id: s.id,
+      confirmation: 'absent',
+      clear_times: true,
+      reason: 'Mistaken clock-in verified by supervisor.',
+    },
+    now,
+  );
+  const a = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+  assert.equal(a.time_in, null);
+  assert.equal(a.confirmation, 'absent');
+  const history = await one(
+    "SELECT * FROM audit_logs WHERE target_id=? AND action='attendance.adjusted'",
+    s.id,
+  );
+  assert.equal(JSON.parse(history.before_value).time_in, now.toISOString());
+});
+test('a completed morning shift does not mask an upcoming second shift', async () => {
+  const e = await employee();
+  const first = await schedule(e, { start_time: '06:00', end_time: '10:00' });
+  await mutate(e, 'attendance.in', { schedule_id: first.id }, new Date('2026-11-23T22:00:00Z'));
+  await mutate(e, 'attendance.out', { schedule_id: first.id }, new Date('2026-11-24T02:00:00Z'));
+  await schedule(e, { start_time: '14:00', end_time: '22:00' });
+  const r = (await snapshot(concierge, '2026-11-24', now)).rows.find(
+    (r: any) => r.id === e.employee_id,
+  );
+  assert.equal(r.status, 'Present');
+  assert.equal(r.availability, 'Not Yet On Duty');
+  assert.equal(r.schedule.starts_at, shiftBounds('2026-11-24', '14:00', '22:00').starts_at);
+});

@@ -1,0 +1,539 @@
+'use client';
+import ValidatedForm from './ValidatedForm';
+import Watermark from './Watermark';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  LockKeyhole,
+  Pencil,
+  Plus,
+  Printer,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { addDays, shiftBounds, type Row } from '@/lib/domain';
+import {
+  ROSTER_PRESETS,
+  companyCutoff,
+  adjacentCutoff,
+  cutoffLabel,
+  rosterColor,
+  rosterDates,
+  rosterLabel,
+  rosterLeaveConflict,
+  rosterPeriod,
+} from '@/lib/roster';
+
+type Props = {
+  data: Row;
+  start: string;
+  onStartChange: (date: string) => void;
+  onEdit: (row: Row) => void;
+  onRemove: (row: Row) => void;
+  onLeave: (row: Row) => void;
+  onAddEmployee: (departmentId: string) => void;
+  onSaveSettings: (values: Row) => Promise<boolean | undefined>;
+  busy: boolean;
+};
+
+export default function DepartmentRoster({
+  data,
+  start,
+  onStartChange,
+  onEdit,
+  onRemove,
+  onLeave,
+  onAddEmployee,
+  onSaveSettings,
+  busy,
+}: Props) {
+  const [departmentId, setDepartmentId] = useState<string>(
+    () =>
+      data.departments.find((d: Row) => d.name === 'IT' && d.active)?.id ||
+      data.departments.find((d: Row) => d.active)?.id ||
+      '',
+  );
+  const [search, setSearch] = useState(''),
+    [editHeading, setEditHeading] = useState(false);
+  useEffect(() => {
+    if (!data.departments.some((d: Row) => d.id === departmentId))
+      setDepartmentId(data.departments.find((d: Row) => d.active)?.id || '');
+  }, [data.departments, departmentId]);
+  const period = useMemo(() => companyCutoff(start), [start]);
+  const { start: cutoffStart, end, days } = period;
+  const dates = useMemo(() => rosterDates(cutoffStart, days), [cutoffStart, days]);
+  useEffect(() => {
+    if (start !== cutoffStart) onStartChange(cutoffStart);
+  }, [start, cutoffStart, onStartChange]);
+  const department = data.departments.find((d: Row) => d.id === departmentId);
+  const settings = data.roster_settings?.find((s: Row) => s.department_id === departmentId);
+  const employees = data.employees.filter(
+    (e: Row) =>
+      e.department_id === departmentId &&
+      (e.active ||
+        data.schedules.some(
+          (s: Row) =>
+            s.employee_id === e.id &&
+            s.work_date >= cutoffStart &&
+            s.work_date <= end &&
+            s.state !== 'cancelled',
+        )) &&
+      `${e.first_name} ${e.last_name} ${e.code} ${e.position}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+  );
+  const assigned = new Map<string, Row[]>();
+  for (const s of data.schedules) {
+    if (s.state === 'cancelled') continue;
+    const key = s.employee_id + ':' + s.work_date;
+    assigned.set(key, [...(assigned.get(key) || []), s]);
+  }
+  const loading = data.selected !== cutoffStart;
+  function addShift(e: Row, date: string) {
+    const preset = ROSTER_PRESETS[0];
+    onEdit({
+      employee_id: e.id,
+      work_date: date,
+      name: preset.name,
+      ...shiftBounds(date, preset.start, preset.end),
+      break_minutes: preset.break_minutes,
+      type: 'work',
+      state: 'published',
+    });
+  }
+  return (
+    <div className="department-roster">
+      <div className="roster-controls">
+        <label>
+          Department
+          <select
+            value={departmentId}
+            onChange={(e) => {
+              setDepartmentId(e.target.value);
+              setSearch('');
+              setEditHeading(false);
+            }}
+            aria-label="Roster department"
+          >
+            {data.departments.map((d: Row) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+                {d.active ? '' : ' (inactive)'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Company cutoff
+          <select
+            aria-label="Company cutoff"
+            value={period.kind}
+            onChange={(e) =>
+              onStartChange(cutoffStart.slice(0, 7) + (e.target.value === '26-10' ? '-26' : '-11'))
+            }
+          >
+            <option value="26-10">26th – 10th (next month)</option>
+            <option value="11-25">11th – 25th</option>
+          </select>
+        </label>
+        <label>
+          Starting month
+          <input
+            type="month"
+            aria-label="Cutoff starting month"
+            value={cutoffStart.slice(0, 7)}
+            onChange={(e) => {
+              if (e.target.value)
+                onStartChange(e.target.value + (period.kind === '26-10' ? '-26' : '-11'));
+            }}
+          />
+        </label>
+        <label>
+          Cutoff start
+          <input type="date" value={cutoffStart} aria-label="Roster start date" readOnly />
+        </label>
+        <label>
+          Cutoff end
+          <input type="date" value={end} aria-label="Roster end date" readOnly />
+        </label>
+        <div className="roster-range-buttons">
+          <button
+            className="icon-button"
+            aria-label="Previous roster period"
+            onClick={() => onStartChange(adjacentCutoff(cutoffStart, -1).start)}
+          >
+            <ChevronLeft size={17} />
+          </button>
+          <button
+            className="subtle-button"
+            onClick={() => {
+              onStartChange(companyCutoff(data.today).start);
+            }}
+          >
+            Current cutoff
+          </button>
+          <button
+            className="icon-button"
+            aria-label="Next roster period"
+            onClick={() => onStartChange(adjacentCutoff(cutoffStart, 1).start)}
+          >
+            <ChevronRight size={17} />
+          </button>
+        </div>
+        <button
+          className="secondary"
+          onClick={() => setEditHeading(!editHeading)}
+          disabled={!department}
+        >
+          <Pencil size={15} />
+          Edit heading & notes
+        </button>
+        <button
+          className="secondary"
+          onClick={() => window.print()}
+          disabled={loading || !department}
+        >
+          <Printer size={16} />
+          Print roster
+        </button>
+      </div>
+      {editHeading && department && (
+        <ValidatedForm
+          className="roster-heading-form"
+          key={departmentId + ':' + (settings?.updated_at || 'new')}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const values = Object.fromEntries(new FormData(e.currentTarget));
+            if (await onSaveSettings({ ...values, department_id: departmentId }))
+              setEditHeading(false);
+          }}
+        >
+          <label>
+            Schedule heading
+            <input
+              name="title"
+              maxLength={160}
+              defaultValue={settings?.title || ''}
+              placeholder={`ONYX CASINO ${department.name} DEPARTMENT WORKING SCHEDULE`}
+            />
+          </label>
+          <label>
+            Copy label
+            <input
+              name="copy_label"
+              maxLength={80}
+              defaultValue={settings?.copy_label ?? 'ONYX CASINO COPY'}
+            />
+          </label>
+          <label className="roster-notes-field">
+            Department schedule notes
+            <textarea
+              name="notes"
+              maxLength={2000}
+              rows={2}
+              defaultValue={settings?.notes || ''}
+              placeholder="Important instructions or changes for this department"
+            />
+          </label>
+          <div className="button-row">
+            <button className="primary" disabled={busy}>
+              Save heading & notes
+            </button>
+            <button className="secondary" type="button" onClick={() => setEditHeading(false)}>
+              Cancel
+            </button>
+          </div>
+        </ValidatedForm>
+      )}
+      <div className="roster-instructions">
+        <div>
+          <Building2 size={16} />
+          <span>
+            <strong>{department?.name || 'Select a department'}</strong> · {employees.length}{' '}
+            employees · {days} days · {period.kind === '26-10' ? '26th–10th' : '11th–25th'} cutoff
+          </span>
+        </div>
+        <span>
+          {loading
+            ? 'Loading selected dates…'
+            : 'Click a shift or empty cell to edit. Dates use Philippine time.'}
+        </span>
+      </div>
+      <div className="roster-search-row">
+        <div className="search-field">
+          <Search size={17} />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search roster employees"
+            placeholder="Search employee name, ID, or position…"
+          />
+          {search && (
+            <button aria-label="Clear roster search" onClick={() => setSearch('')}>
+              <X size={15} />
+            </button>
+          )}
+        </div>
+        <button
+          className="subtle-button"
+          disabled={!department?.active}
+          onClick={() => onAddEmployee(departmentId)}
+        >
+          <Plus size={16} />
+          Add employee to department
+        </button>
+      </div>
+      <div
+        className="roster-scroll"
+        tabIndex={0}
+        role="region"
+        aria-label={`${department?.name || 'Department'} working schedule, scroll to see all dates`}
+      >
+        <div className="department-roster-sheet">
+          <table className="roster-table">
+            <caption className="sr-only">
+              {department?.name} working schedule. {cutoffStart} through {end}. Select a cell to
+              edit its assignment.
+            </caption>
+            <colgroup>
+              <col className="roster-number-col" />
+              <col className="roster-name-col" />
+              {dates.map((date) => (
+                <col className="roster-date-col" key={date} />
+              ))}
+            </colgroup>
+            <thead>
+              <tr className="roster-title-row">
+                <th colSpan={dates.length + 2}>
+                  <div>
+                    <h2>
+                      {settings?.title ||
+                        `ONYX CASINO ${department?.name || ''} DEPARTMENT WORKING SCHEDULE`}
+                    </h2>
+                    <span>{settings?.copy_label ?? 'ONYX CASINO COPY'}</span>
+                  </div>
+                </th>
+              </tr>
+              <tr className="roster-period-row">
+                <th colSpan={dates.length + 2}>
+                  <span className="roster-period-label">
+                    {rosterPeriod(dates)}
+                    <small className="roster-cutoff-label">CUTOFF: {cutoffLabel(period)}</small>
+                  </span>
+                </th>
+              </tr>
+              <tr className="roster-date-row">
+                <th colSpan={2} className="roster-department-heading">
+                  {department?.name}
+                </th>
+                {dates.map((date) => (
+                  <th
+                    key={date}
+                    scope="col"
+                    title={date}
+                    className={date === data.today ? 'roster-today' : ''}
+                  >
+                    {Number(date.slice(-2))}
+                  </th>
+                ))}
+              </tr>
+              <tr className="roster-weekday-row">
+                <th scope="col" className="roster-sticky-number">
+                  NO.
+                </th>
+                <th scope="col" className="roster-sticky-name">
+                  NAME / POSITION
+                </th>
+                {dates.map((date) => (
+                  <th key={date} scope="col" className={date === data.today ? 'roster-today' : ''}>
+                    {new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', weekday: 'short' })
+                      .format(new Date(date + 'T12:00:00+08:00'))
+                      .toUpperCase()}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {employees.map((e: Row, index: number) => (
+                <tr key={e.id}>
+                  <td className="roster-sticky-number">{index + 1}</td>
+                  <th scope="row" className="roster-sticky-name">
+                    <strong>
+                      {e.first_name} {e.last_name}
+                    </strong>
+                    <span>{e.position}</span>
+                    <small>
+                      {e.code}
+                      {e.active ? '' : ' · Inactive'}
+                    </small>
+                  </th>
+                  {dates.map((date) => {
+                    const shifts = assigned.get(e.id + ':' + date) || [];
+                    const leave = data.leaves.find(
+                      (l: Row) =>
+                        l.employee_id === e.id &&
+                        l.status === 'approved' &&
+                        l.starts_on <= date &&
+                        l.ends_on >= date,
+                    );
+                    return (
+                      <td key={date} className="roster-assignment">
+                        <div className="roster-cell-stack">
+                          {shifts.map((s) => (
+                            <button
+                              key={s.id}
+                              className={`roster-shift ${rosterColor(s)} ${s.state === 'draft' ? 'roster-draft' : ''} ${rosterLeaveConflict(s, data.leaves) ? 'roster-conflict' : ''}`}
+                              disabled={loading || busy}
+                              aria-label={`${s.attendance_locked ? 'View recorded' : 'Edit'} schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}${s.state === 'draft' ? ', draft' : ''}`}
+                              onClick={() => onEdit(s)}
+                              title={
+                                s.attendance_locked
+                                  ? 'Attendance has been recorded. View the original shift.'
+                                  : `Click to edit or delete: ${s.name}${s.remarks ? ' · ' + s.remarks : ''}`
+                              }
+                            >
+                              <span>{rosterLabel(s)}</span>
+                              <small>
+                                {s.attendance_locked ? (
+                                  <>
+                                    <LockKeyhole size={11} />
+                                    Recorded
+                                  </>
+                                ) : s.state === 'draft' ? (
+                                  'DRAFT'
+                                ) : s.type !== 'day_off' &&
+                                  s.ends_at >
+                                    new Date(
+                                      addDays(s.work_date, 1) + 'T00:00:00+08:00',
+                                    ).toISOString() ? (
+                                  '+1 DAY'
+                                ) : (
+                                  <>
+                                    <Pencil size={11} />
+                                    Edit shift
+                                  </>
+                                )}
+                              </small>
+                              {rosterLeaveConflict(s, data.leaves) && (
+                                <small className="roster-conflict-label">Leave conflict</small>
+                              )}
+                            </button>
+                          ))}
+                          {!!shifts.length &&
+                            shifts.some((s) => !s.attendance_locked) &&
+                            !!e.active && (
+                              <div className="roster-assignment-actions">
+                                {shifts
+                                  .filter((s) => !s.attendance_locked)
+                                  .map((s) => (
+                                    <div className="roster-assignment-action-group" key={s.id}>
+                                      <button
+                                        disabled={loading || busy}
+                                        aria-label={`Open editor for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}`}
+                                        title={`Edit ${rosterLabel(s)}`}
+                                        onClick={() => onEdit(s)}
+                                      >
+                                        <Pencil size={12} />
+                                        Edit
+                                      </button>
+                                      <button
+                                        disabled={loading || busy}
+                                        aria-label={`Delete schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}`}
+                                        title={`Delete ${rosterLabel(s)}`}
+                                        onClick={() => onRemove(s)}
+                                      >
+                                        <Trash2 size={12} />
+                                        Delete
+                                      </button>
+                                    </div>
+                                  ))}
+                              </div>
+                            )}
+                          {leave && (
+                            <button
+                              className="roster-shift leave"
+                              disabled={loading || busy}
+                              aria-label={`Edit leave for ${e.first_name} ${e.last_name} on ${date}`}
+                              onClick={() => onLeave(leave)}
+                            >
+                              LEAVE{shifts.length > 0 && <small>Review conflict</small>}
+                            </button>
+                          )}
+                          {!shifts.length && !leave ? (
+                            <button
+                              className="roster-empty-cell"
+                              disabled={loading || busy || !e.active}
+                              aria-label={`Assign shift for ${e.first_name} ${e.last_name} on ${date}`}
+                              onClick={() => addShift(e, date)}
+                            >
+                              <Plus size={15} />
+                            </button>
+                          ) : (
+                            !!shifts.length &&
+                            !leave &&
+                            !!e.active &&
+                            !shifts.some((s) => s.type === 'day_off') && (
+                              <button
+                                className="roster-add-another"
+                                disabled={loading || busy}
+                                aria-label={`Add another shift for ${e.first_name} ${e.last_name} on ${date}`}
+                                onClick={() => addShift(e, date)}
+                              >
+                                <Plus size={11} />
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!employees.length && (
+            <div className="roster-no-employees">
+              <Building2 size={26} />
+              <h3>{search ? 'No matching employees' : 'No employees in this department yet'}</h3>
+              <p>
+                {search
+                  ? 'Try a different search.'
+                  : 'Add employee names manually to begin building this department’s schedule.'}
+              </p>
+            </div>
+          )}
+          {settings?.notes && (
+            <div className="roster-sheet-notes">
+              <strong>NOTES</strong>
+              <p>{settings.notes}</p>
+            </div>
+          )}
+          <div className="roster-legend">
+            {ROSTER_PRESETS.map((p) => (
+              <span key={p.color}>
+                <i className={p.color} />
+                {p.label}
+              </span>
+            ))}
+            <span>
+              <i className="roster-on-leave" />
+              LEAVE (approved)
+            </span>
+            <span>
+              <i className="roster-draft-key" />
+              Draft
+            </span>
+          </div>
+          <Watermark printOnly />
+        </div>
+      </div>
+      <p className="roster-footnote">
+        Shift colors follow the start time. Custom times are displayed in each cell. Drafts are
+        visible only to administrators. Recorded attendance locks the original shift.
+      </p>
+    </div>
+  );
+}

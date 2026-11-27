@@ -1,0 +1,200 @@
+# ONYX StaffConnect
+
+One System. Every Schedule. Instant Availability.
+
+A working **Phase 1 application** for employee scheduling, attendance, leave approval, and concierge availability. It supports local SQLite and hosted PostgreSQL through `DATABASE_URL`. The Vercel target uses Neon PostgreSQL. The supplied specification is design context; the user's three-stage priority list defines the implemented scope.
+
+## Neon and Vercel setup — step by step
+
+The application code is prepared for PostgreSQL. Creating the Neon resource alone does not copy the SQLite records or publish the app. No real Neon database has been connected or modified by the local implementation tests.
+
+1. **Finish creating the Neon database in Vercel Marketplace.** Name it `onyx-staffconnect`, select Singapore, and leave Neon Auth and Realtime off. StaffConnect uses its own database-backed authentication. Use separate databases/branches for Development, Preview, and Production; do not point preview deployments at live employee data. See [Vercel storage setup](https://vercel.com/docs/marketplace-storage).
+2. **Change the two local sample passwords before transferring employee data.** Sign in locally as administrator, use Change password, then sign in as concierge and change that password too. Use private passwords of at least 12 characters. The importer refuses the original known sample credentials. Do not send passwords or database URLs in chat or commit them to Git.
+3. **Copy Neon's pooled connection string privately.** Open the Neon database's Connect dialog, select its branch/database/role, and enable Connection pooling. The pooled hostname includes `-pooler`. See [Neon connection pooling](https://neon.com/docs/connect/connection-pooling). Create `.env.local` in this project (it is ignored by Git):
+
+   ```dotenv
+   DATABASE_URL="PASTE_YOUR_PRIVATE_POOLED_POSTGRESQL_URL_HERE"
+   DATABASE_PATH=.local/staffconnect.sqlite
+   COOKIE_SECURE=false
+   APP_ORIGIN=http://127.0.0.1:3000
+   ```
+
+   Keep the full URL exactly as supplied by Neon, including its URL-encoded password. The driver verifies cloud TLS certificates and hostnames. The local HTTP origin and `COOKIE_SECURE=false` are for testing on this computer only. Restart the local server after changing database environment variables.
+4. **Create the Neon schema from PowerShell in this project:**
+
+   ```powershell
+   npm install
+   npm run db:migrate
+   ```
+
+   This is a versioned migration and can be run again. Do not apply `database/migrations/001_postgresql_reference.sql`: that file describes an older, separate Supabase design. The runnable Neon schema is `database/postgres/001_staffconnect.sql`. Migrations run explicitly from your terminal, not automatically during a Vercel build or an incoming request.
+5. **Transfer your existing SQLite records:**
+
+   ```powershell
+   npm run db:import-sqlite
+   npm run db:check
+   ```
+
+   Import takes a consistent SQLite backup under `.local/backups`, opens the backup read-only, transfers departments, employees, accounts/password hashes, schedules, attendance, leave, roster settings and audit records, then verifies all persistent records before committing. It refuses a nonempty destination and rolls back on a mismatch. The source stays unchanged. Sessions and login attempts are not transferred; users sign in afresh. Automatic cleanup is disabled after import.
+
+   **For a genuinely new system with no existing records**, use `npm run db:initialize`, `npm run create-admin`, and `npm run create-concierge` instead of importing. Those commands create empty default departments and privately prompted accounts, without fictional employees or public default passwords. Do not run `npm run seed` against Neon.
+6. **Test locally against Neon:**
+
+   ```powershell
+   npm test
+   npm run build
+   npm run dev
+   ```
+
+   Automated tests use isolated test databases; they do not use your application's `DATABASE_URL`. Confirm the real imported employee count, old and new cutoff periods, a known historical schedule, attendance, administrator access, concierge read-only access, and password changes. Stop the old local server before starting another one on port 3000. Keep SQLite backup files protected and separate from the deployment.
+7. **Create/import the Vercel application project from a private source repository.** Use the Next.js preset, Node.js **24.x**, and build command `npm run build`. The repository includes `vercel.json` selecting Singapore (`sin1`). Connect the Neon resource to the correct project under Storage; check that the pooled URL is named `DATABASE_URL`. See [Vercel integration variables](https://vercel.com/docs/marketplace-storage) and [function regions](https://vercel.com/docs/regions).
+8. **Configure Vercel Production environment variables:**
+
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | Production Neon pooled URL, server-only |
+   | `COOKIE_SECURE` | `true` |
+   | `APP_ORIGIN` | Exact final URL, e.g. `https://your-project.vercel.app`, with no trailing slash |
+
+   Set the Preview environment to its own Neon test branch and exact preview origin. Never use `NEXT_PUBLIC_DATABASE_URL`. Do not upload `.env.local`, `.local`, backups, or test-cluster files; `.gitignore` and `.vercelignore` exclude them. Redeploy after updating environment variables. [Vercel environment-variable guide](https://vercel.com/docs/environment-variables)
+9. **Verify the hosted application before staff use.** Check login, role restrictions, saving/editing a schedule, both cutoff periods, overnight attendance and historical records. Refresh an open concierge dashboard to verify updates; the app uses short authenticated requests every 15 seconds while visible, rather than an indefinite streaming function. Arrange independent backups and test restoration. Company operations need a Vercel plan appropriate for commercial use; [Hobby is restricted to personal/non-commercial use](https://vercel.com/docs/plans/hobby).
+10. **Enable oldest-schedule cleanup after verifying the migration and backups.** In Admin → System settings, check **Enable automatic oldest-schedule cleanup at 80% storage usage**, leave **Minimum history to keep** at **3 calendar months**, and Save settings. This is a permanent deletion policy, not automatic archiving.
+
+### What the cleanup does
+
+When creating a new assignment, the server measures the current app database size. At or above 80% of the configured 1,000,000,000-byte budget, it can remove **one oldest eligible completed schedule and its linked attendance** in the same transaction as the new save. It keeps at least three Philippine calendar months, skips open Time In records, and protects current/future assignments. Editing an existing assignment does not trigger cleanup. A failed save rolls cleanup back. The toast identifies a purged date, and an immutable `schedule.retention_purged` audit remains.
+
+The app does not store an archive of purged rows inside the same database. Export/backup records externally before enabling cleanup if they must remain retrievable. Audit logs, employees, accounts and leave records are retained. Deleted space may be reused rather than immediately reducing the provider's size display. The size estimate covers the connected database, not other databases or Neon branches. This policy **cannot guarantee staying below 1 GB** and does not remove monthly compute/transfer limits; monitor total usage in Neon and upgrade when necessary.
+
+## Run locally
+
+Requires Node.js 24 or newer. From this directory:
+
+```powershell
+npm install
+npm run seed
+npm run dev
+```
+
+Open [StaffConnect](http://127.0.0.1:3000). The local sample administrator uses `admin@onyx` / `adminonyx`; the sample concierge uses `concierge@onyx` / `conciergeonyx`. These are the only initial accounts; their credentials are in `.local/demo-credentials.txt` (ignored by Git). Setup initializes **IT, CONCIERGE, ADMIN, BAR, HOUSEKEEPING, MAINTENANCE, SLOT MACHINE TECHNICIAN, CANTEEN, and TREASURY**, with no employees, schedules, attendance, or leave requests. Add your employees manually using **Employees → Add employee**, or **Departments → Add employee** to preselect a department. Seeding is explicit, refuses production mode, and leaves an existing database unchanged. These fixed sample credentials are for local use only; no public registration or default production passwords are provided.
+
+## Implemented
+
+- Next.js App Router, React, TypeScript, Lucide icons, responsive black-and-gold interface.
+- Real authentication with salted scrypt password hashes, opaque eight-hour sessions stored hashed in the database, HTTP-only SameSite cookies, persistent sign-in throttling, origin checks, and role authorization on every mutation and protected page.
+- Administrator-created employee accounts, temporary passwords, mandatory initial password change, reset, and activation/deactivation. Employee creation and editing cannot assign administrator or concierge access; those portal accounts remain separate from employee management.
+- Employee and department creation, editing, search, and deactivation. Historical records are preserved unless the administrator explicitly enables the oldest-schedule cleanup policy.
+- Individual shifts with templates, week calendar and list views, draft/published/cancelled states, overnight bounds, break duration, day off and holiday duty, database overlap prevention, approved-leave warnings.
+- Server-timestamped Time In / Time Out, duplicate protection, administrator verification/corrections with mandatory reasons, scheduled-time snapshots, immutable audit trail.
+- Full-day leave submission, overlap validation, private reasons, administrator decisions, pending cancellation, and history. Concierge payloads exclude private leave details and employee contact/account data.
+- Searchable concierge directory, department/status/availability/date filters, metric filters, pagination, limited employee detail panel, historical-date treatment, department duty counts.
+- Authenticated refresh every 15 seconds while the page is visible, refresh on returning to the tab or reconnecting, and visible stale-data warnings. All counts are calculated from stored records.
+- Employee dashboard, schedule, 14-day attendance history, leave history, contact profile, and password change.
+
+## Attendance and duty rules
+
+| Concept                   | Meaning                                                                                |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| Scheduled                 | A published work assignment; does not establish attendance.                            |
+| Present                   | Time In exists or an administrator confirmed presence. Remains Present after Time Out. |
+| Currently On Duty         | Time In exists, Time Out does not, and current time is within the duty interval.       |
+| Off Duty                  | A recorded Time Out ends availability, while attendance remains Present.               |
+| Absent                    | Explicit administrator confirmation, never inferred from a shift starting.             |
+| Unconfirmed               | A started shift without attendance or verification.                                    |
+| On Leave                  | Approved leave overlaps the duty period; pending leave has no effect.                  |
+| Shift Ended · Unconfirmed | Shift ended without Time Out; never counted as currently on duty.                      |
+
+Previous-day overnight shifts participate in today's availability. Historical dates show attendance and shift details with “Historical record” in place of current availability. Leave/attendance conflicts are flagged for review. Self-reported attendance does not prove physical location. An administrator confirming presence without Time In also does not establish current duty.
+
+## Architecture and storage
+
+`src/lib/domain.ts` holds pure date/status rules. `src/lib/service.ts` owns asynchronous transactional workflows and whitelisted role-specific snapshots. `src/lib/auth.ts` handles session authentication. `src/lib/db.ts` selects PostgreSQL when `DATABASE_URL` is set and local SQLite otherwise; it refuses SQLite on Vercel. PostgreSQL uses pooled connections, verified cloud TLS, serializable transactions with bounded retries, overlap prevention, and immutable audit triggers. Snapshot queries fetch assignments and attendance in batches. `src/app/api/[...path]/route.ts` exposes authenticated data, storage estimates, authentication, and action routes. The React workspace uses the same server records in all three portals.
+
+Without `DATABASE_URL`, the local server uses Node's built-in SQLite with a persistent `.local/staffconnect.sqlite` file and the runtime migrations under `database/migrations`. Role restrictions are enforced by the application backend; database credentials/files remain private to the server operator. Neon uses the existing application accounts and password hashes; no separate hosted authentication product is required.
+
+`database/postgres/001_staffconnect.sql` is the runnable PostgreSQL migration and has been tested against an isolated PostgreSQL server. `database/migrations/001_postgresql_reference.sql` remains an unused historical Supabase reference and must not be applied for this Neon setup. Database access stays server-side; never expose connection strings or grant browser users direct table access.
+
+## Verification
+
+```powershell
+npm test
+npm run typecheck
+npm run build
+```
+
+Automated tests cover overnight shifts, timed-out and ended-shift availability, grace periods, leave conflicts and privacy, restricted mutations, employee isolation, draft visibility, duplicate attendance, original schedule preservation, database overlap constraints, rollback, and immutable audits. Browser verification covers the three portals, search, filters, and the main employee attendance workflow. `scripts/smoke.mjs` exercises live HTTP authentication and authorization against a running, seeded local server:
+
+```powershell
+node scripts/smoke.mjs
+```
+
+## Local administrator guide
+
+### Department working schedule
+
+Open **Employee scheduling → Department roster** to use the editable sheet format. All departments follow the company cutoffs: **26th through the 10th of the next month**, and **11th through the 25th**. The roster opens on the cutoff containing today's Philippine date. Choose the cutoff and starting month, or use Previous/Next to move between consecutive company cutoffs. **Current cutoff** returns to the active period. Start/end dates and the number of days are calculated automatically, including February, leap years, and December–January. Employee names and positions come from the employees you enter manually; the roster creates no sample staff.
+
+Dates run across the top, with the work date and weekday on separate lines. Click an empty cell to assign a shift. Saved assignments have **Edit** and **Delete** controls; editing opens the existing shift and **Save changes** updates it. The quick presets are **0600H–1500H** in peach, **1400H–2300H** in green, **2200H–0700H** in blue, **0800H–1700H** in teal, and **OFF** in yellow, with **LEAVE** immediately beside OFF. Custom times, breaks, remarks, draft/published states, and approved-leave acknowledgements remain editable. Multiple assignments on one work date appear separately. Delete removes the assignment from the roster while retaining its cancelled record and audit history; the list's **Show removed schedules** option reveals those records.
+
+**LEAVE** opens an administrator-approved leave form for the selected employee and date. Choose the leave type, dates, and confidential reason. Replacing overlapping work or OFF assignments requires checking the replacement option; any replaced assignments remain in history. Shifts with recorded attendance cannot be replaced. Saved leave appears as a purple **LEAVE** cell, which can be clicked to edit or remove the approved leave. Removing leave does not automatically restore previously cancelled shifts.
+
+**Edit heading & notes** saves a separate title, copy label, and instructions for each department. The month/year heading follows the selected dates automatically, including periods spanning two months. **Print roster** opens the browser print dialog with a landscape sheet layout.
+
+OFF prevents a new shift from starting on that work date, while allowing the previous date's overnight shift to finish. Working shifts still cannot overlap. Assignments with recorded attendance open as read-only shift details; use attendance corrections to preserve their original schedule history. Draft assignments are administrator-only. Approved-leave conflicts are flagged, and changes use the same audit and synchronization workflows as the other schedule views.
+
+1. Sign in as the administrator. Open Departments and select **Add employee** on the relevant department, or open Employees and select **Add employee**. Enter each employee's details and choose their department. Share generated temporary passwords securely. You can manage departments through the interface.
+2. Create individual work schedules using a shift template or custom times. A shift ending at or before its start finishes the following day. Drafts remain administrator-only. Publish once reviewed.
+3. Employees use their dashboard to record Time In and Time Out. Time In opens 30 minutes before a shift and closes when it ends. Time Out remains available for an open previous shift.
+4. Select an employee in the attendance dashboard to verify/correct attendance or confirm an absence. A reason is required. Shifts with attendance cannot be edited or cancelled; correct attendance through the audit-preserving workflow.
+5. Review pending leave in Leave Management. Decisions appear in the employee portal and approved leave affects the concierge view within the synchronization interval.
+6. Use the concierge portal to answer presence and current-duty questions. Check the selected date and live connection before relying on the displayed status.
+
+## Local production-mode evaluation
+
+```powershell
+npm run build
+npm start
+```
+
+This binds only to `127.0.0.1`. For Vercel, follow the Neon instructions above. Configure HTTPS, `COOKIE_SECURE=true`, `APP_ORIGIN`, private credentials, backups, monitoring, and the intended retention policy. A SQLite file must stay on a persistent local/Node host; it cannot be the Vercel database. No hosted project has been published from this workspace yet.
+
+For an empty database without demonstration records, use `npm run create-admin` in an interactive terminal. The password prompt is hidden and accepts at least 12 characters. The script refuses to create another bootstrap administrator after one already exists. Configure `DATABASE_PATH` in `.env.local` before bootstrapping a separate database; never reuse the demonstration database for actual employee records.
+
+## Backup and recovery
+
+For this local server, stop the application before backing up the database. Copy the `.local/staffconnect.sqlite` file plus any remaining `-wal` and `-shm` sidecars together to a protected backup directory. Encrypt backups and restrict access because they contain private employee information and password hashes. Keep credentials separate. Restore the saved database files while the server is stopped, set `DATABASE_PATH` if needed, start the server, and verify known employee/shift/leave records and login before resuming use. Test restoration regularly. PostgreSQL deployment should use the provider's managed backups and point-in-time recovery with a documented restore drill.
+
+## Next stages
+
+### Security review — 25 November 2026
+
+The local application passed 69 automated tests, a production build, HTTP security checks, and a browser login/scheduling check under the production Content Security Policy. A read-only check of the current SQLite database returned `quick_check: ok` and zero foreign-key violations. `npm audit --omit=dev` reported zero known vulnerabilities in installed production dependencies on this date. This is a code and local runtime review, not an independent penetration test or an assurance that every defect has been eliminated.
+
+This review added per-response script nonces (without unsafe inline script execution or production `eval`), restricted browser permissions, private no-store responses, a bounded 20 KB JSON request reader, canonical origin support, malformed-record validation, password-change throttling, session rotation after password changes, and authentication audit entries without credentials. Deactivated employee accounts cannot sign in or keep receiving synchronization events. Employee password resets cannot target privileged accounts. Client mutations reject duplicate concurrent submissions, and failed attendance-history requests display an error instead of an empty history. Account status now says **Active/Deactivated**, separate from attendance presence. A small **Developed by Elijah Ortega** attribution appears on login, workspace footers, and printed department rosters.
+
+The CSP implementation follows the installed Next.js guide and [Next.js CSP documentation](https://nextjs.org/docs/app/guides/content-security-policy). Authentication controls were checked against [OWASP authentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html). Inline styles remain allowed for existing React style attributes; inline scripts require a fresh nonce.
+
+Before live deployment:
+
+1. Change both administrator and concierge sample passwords using **Change password**. The review confirmed that both original sample passwords still work; no real credentials were changed during testing. Use individual authorized accounts and protect the host and database files.
+2. Configure HTTPS, set `COOKIE_SECURE=true`, and set `APP_ORIGIN` to the exact public HTTPS origin. HSTS is enabled when secure cookies are enabled. Use `npm run build` and `npm start` for production, rather than the development server.
+3. Put SQLite on persistent storage, arrange protected automated backups, and test restoration. Confirm host monitoring, updates, restart behavior, and access permissions. Apply a reverse-proxy request timeout/body limit and ingress rate limiting; application throttling is per account, not a substitute for network-level protection.
+4. Run the HTTP checks against the deployed HTTPS host, then conduct a limited staff pilot covering overnight shifts, both cutoffs, leave replacement, attendance corrections, concierge access, and recovery after a restart. Hosted TLS, backups, concurrency/load capacity, and infrastructure permissions were not verified by this local review.
+
+For repeat HTTP verification against a separate test database/server:
+
+```powershell
+$env:SMOKE_URL='http://127.0.0.1:3001'
+$env:SMOKE_PRODUCTION='true'
+node scripts/smoke.mjs
+```
+
+The script uses the existing local sample credentials and must be updated to use a protected test-credential source before running against a deployment with changed passwords. Functional mutation tests use separate SQLite test files; they do not overwrite live employee schedules or attendance.
+
+### Planned modules
+
+Phase 2: report filters, Excel/PDF/CSV exports, bulk and recurring scheduling, notification history and delivery, analytics, monthly calendar, richer employee fields, partial-day leave, private supporting attachments, configurable shift/leave types, logo upload, and provider-based password recovery.
+
+Phase 3: QR attendance, biometric integration, and payroll integration, each behind a separate integration boundary.
+
+Hosted Supabase Auth/Realtime, production RLS enforcement for a future PostgreSQL port, deployment, load testing, and organizational security/privacy acceptance remain future deployment work. No Phase 2 or Phase 3 features are represented by nonfunctional buttons.
