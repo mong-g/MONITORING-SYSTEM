@@ -14,8 +14,18 @@ const views: Record<string, string[]> = {
     'audit',
     'settings',
   ],
+  concierge: [
+    'dashboard',
+    'employees',
+    'departments',
+    'schedules',
+    'attendance',
+    'leave',
+    'audit',
+    'settings',
+  ],
   employee: ['dashboard', 'schedules', 'attendance', 'leave', 'profile'],
-  concierge: ['dashboard', 'availability', 'attendance', 'departments'],
+  monitor: ['dashboard', 'availability', 'schedules', 'attendance', 'departments'],
 };
 export default async function Portal({
   params,

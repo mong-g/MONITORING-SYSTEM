@@ -1,9 +1,16 @@
-<<<<<<< HEAD
 # ONYX StaffConnect
 
 One System. Every Schedule. Instant Availability.
 
 A working **Phase 1 application** for employee scheduling, attendance, leave approval, and concierge availability. It supports local SQLite and hosted PostgreSQL through `DATABASE_URL`. The Vercel target uses Neon PostgreSQL. The supplied specification is design context; the user's three-stage priority list defines the implemented scope.
+
+## Production department accounts
+
+Admin and Concierge now have management access: employee and department changes, schedules, attendance verification, leave approvals and system settings. The IT, BAR, HOUSEKEEPING, MAINTENANCE, SLOT MACHINE TECHNICIAN, CANTEEN and TREASURY accounts use the separate **monitor** role. Monitors can view published company schedules, both cutoff rosters, availability and attendance, but cannot change operational data. Private employee fields, draft/cancelled schedules, audit records and leave reasons are excluded from monitoring responses. Personal employee portals retain their existing self-service limits.
+
+Run npm run db:migrate to apply 002_monitor_role, then deploy the updated code before enabling monitoring logins. For a fresh database, npm run create-department-accounts creates the nine department logins with independent random temporary passwords. The script writes credentials only to a Git-ignored file under .local/credentials and requires a password change at first sign-in. It preserves existing accounts and passwords, and does not add employees or schedules. Give each department only its own credentials. For a staged rollout, append -- --pending-monitors to leave monitoring accounts disabled until the new deployment is verified.
+
+The credentials file is private; do not upload it to GitHub, Vercel or chat. Keep database backups separate. A department login is shared department access; use the audit trail with that limitation in mind.
 
 ## Neon and Vercel setup — step by step
 
@@ -47,7 +54,7 @@ The application code is prepared for PostgreSQL. Creating the Neon resource alon
    npm run dev
    ```
 
-   Automated tests use isolated test databases; they do not use your application's `DATABASE_URL`. Confirm the real imported employee count, old and new cutoff periods, a known historical schedule, attendance, administrator access, concierge read-only access, and password changes. Stop the old local server before starting another one on port 3000. Keep SQLite backup files protected and separate from the deployment.
+   Automated tests use isolated test databases; they do not use your application's `DATABASE_URL`. Confirm the real imported employee count, old and new cutoff periods, a known historical schedule, attendance, administrator access, Concierge editing access and department monitoring restrictions, and password changes. Stop the old local server before starting another one on port 3000. Keep SQLite backup files protected and separate from the deployment.
 7. **Create/import the Vercel application project from a private source repository.** Use the Next.js preset, Node.js **24.x**, and build command `npm run build`. The repository includes `vercel.json` selecting Singapore (`sin1`). Connect the Neon resource to the correct project under Storage; check that the pooled URL is named `DATABASE_URL`. See [Vercel integration variables](https://vercel.com/docs/marketplace-storage) and [function regions](https://vercel.com/docs/regions).
 8. **Configure Vercel Production environment variables:**
 
@@ -141,7 +148,7 @@ Dates run across the top, with the work date and weekday on separate lines. Clic
 
 **Edit heading & notes** saves a separate title, copy label, and instructions for each department. The month/year heading follows the selected dates automatically, including periods spanning two months. **Print roster** opens the browser print dialog with a landscape sheet layout.
 
-OFF prevents a new shift from starting on that work date, while allowing the previous date's overnight shift to finish. Working shifts still cannot overlap. Assignments with recorded attendance open as read-only shift details; use attendance corrections to preserve their original schedule history. Draft assignments are administrator-only. Approved-leave conflicts are flagged, and changes use the same audit and synchronization workflows as the other schedule views.
+OFF prevents a new shift from starting on that work date, while allowing the previous date's overnight shift to finish. Working shifts still cannot overlap. Assignments with recorded attendance open as read-only shift details; use attendance corrections to preserve their original schedule history. Draft assignments are visible only to Admin and Concierge. Approved-leave conflicts are flagged, and changes use the same audit and synchronization workflows as the other schedule views.
 
 1. Sign in as the administrator. Open Departments and select **Add employee** on the relevant department, or open Employees and select **Add employee**. Enter each employee's details and choose their department. Share generated temporary passwords securely. You can manage departments through the interface.
 2. Create individual work schedules using a shift template or custom times. A shift ending at or before its start finishes the following day. Drafts remain administrator-only. Publish once reviewed.
@@ -199,6 +206,3 @@ Phase 2: report filters, Excel/PDF/CSV exports, bulk and recurring scheduling, n
 Phase 3: QR attendance, biometric integration, and payroll integration, each behind a separate integration boundary.
 
 Hosted Supabase Auth/Realtime, production RLS enforcement for a future PostgreSQL port, deployment, load testing, and organizational security/privacy acceptance remain future deployment work. No Phase 2 or Phase 3 features are represented by nonfunctional buttons.
-=======
-# MONITORING-SYSTEM
->>>>>>> a0f98e4da2ebb1a89ab7e5bc9922cc9e4848cee7

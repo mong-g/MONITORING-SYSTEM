@@ -54,7 +54,7 @@ export async function db(): Promise<DatabaseSync | Pool> {
   const { DatabaseSync } = await import('node:sqlite');
   if (globalDb.onyxDb) return globalDb.onyxDb;
   const d = new DatabaseSync(path);
-  d.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+  d.exec('PRAGMA foreign_keys=OFF; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
   d.exec('BEGIN IMMEDIATE');
   try {
     for (const migration of [
@@ -64,7 +64,19 @@ export async function db(): Promise<DatabaseSync | Pool> {
       '004_retention_settings.sql',
     ])
       d.exec(readFileSync(resolve(process.cwd(), 'database/migrations', migration), 'utf8'));
+    const userSchema = d.prepare("SELECT sql FROM sqlite_schema WHERE name='users'").get() as {
+      sql: string;
+    };
+    if (!userSchema.sql.includes("'monitor'"))
+      d.exec(
+        readFileSync(resolve(process.cwd(), 'database/migrations/005_monitor_role.sql'), 'utf8'),
+      );
+    if (d.prepare('PRAGMA foreign_key_check').all().length)
+      throw new Error(
+        'Database migration found invalid foreign-key references. No changes were saved.',
+      );
     d.exec('COMMIT');
+    d.exec('PRAGMA foreign_keys=ON');
   } catch (error) {
     d.exec('ROLLBACK');
     d.close();

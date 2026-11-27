@@ -102,6 +102,7 @@ test(
   async () => {
     await migratePostgres();
     await migratePostgres();
+    assert(await one("SELECT version FROM schema_migrations WHERE version='002_monitor_role'"));
     assert.equal((await one('SELECT count(*) n FROM users')).n, 0);
   },
 );

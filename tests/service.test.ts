@@ -1,4 +1,4 @@
-import {configureTestDatabase} from './database-fixture.ts';
+import { configureTestDatabase } from './database-fixture.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +11,7 @@ const { shiftBounds } = await import('../src/lib/domain.ts');
 const now = new Date('2026-11-24T04:00:00Z'),
   dep = randomUUID(),
   admin = { id: randomUUID(), role: 'admin', name: 'Test Admin', employee_id: null },
-  concierge = { id: randomUUID(), role: 'concierge', name: 'Concierge' };
+  monitor = { id: randomUUID(), role: 'monitor', name: 'Department Monitor' };
 await run('INSERT INTO departments VALUES(?,?,1)', dep, 'Testing');
 await run(
   'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
@@ -24,12 +24,12 @@ await run(
 );
 await run(
   'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
-  concierge.id,
-  'concierge@test.example',
+  monitor.id,
+  'monitor@test.example',
   hashPassword('Another test password'),
-  'concierge',
+  'monitor',
   null,
-  'Concierge',
+  'Department Monitor',
 );
 const leaveType = randomUUID();
 await run('INSERT INTO leave_types VALUES(?,?,1)', leaveType, 'Personal Leave');
@@ -195,7 +195,7 @@ test('employee management cannot assign privileged roles on create or edit', asy
   );
   assert.equal((await one('SELECT role FROM users WHERE id=?', e.id)).role, 'employee');
 });
-test('all mutation categories reject concierge', async () => {
+test('all mutation categories reject monitoring accounts', async () => {
   for (const action of [
     'employee.save',
     'employee.reset',
@@ -212,7 +212,7 @@ test('all mutation categories reject concierge', async () => {
     'settings.save',
     'profile.save',
   ])
-    await assert.rejects(async () => await mutate(concierge, action, {}, now), /permission/);
+    await assert.rejects(async () => await mutate(monitor, action, {}, now), /permission/);
 });
 test('department roster headings persist separately with admin-only access', async () => {
   await mutate(
@@ -238,7 +238,12 @@ test('department roster headings persist separately with admin-only access', asy
     /permission/,
   );
   assert.equal((await snapshot(e, '2026-11-24', now)).roster_settings, undefined);
-  assert.equal((await snapshot(concierge, '2026-11-24', now)).roster_settings, undefined);
+  assert.equal(
+    (await snapshot(monitor, '2026-11-24', now)).roster_settings.find(
+      (r: any) => r.department_id === dep,
+    ).title,
+    'Custom department working schedule',
+  );
   await assert.rejects(
     async () =>
       await mutate(
@@ -260,7 +265,7 @@ test('night duty may finish on an OFF work date but new shifts cannot start that
   await schedule(e, { work_date: '2026-11-24', type: 'day_off' });
   await mutate(e, 'attendance.in', { schedule_id: night.id }, new Date('2026-11-23T14:00:00Z'));
   const current = (
-    await snapshot(concierge, '2026-11-24', new Date('2026-11-23T17:00:00Z'))
+    await snapshot(monitor, '2026-11-24', new Date('2026-11-23T17:00:00Z'))
   ).rows.find((r: any) => r.id === e.employee_id);
   assert.equal(current.availability, 'Currently On Duty');
   await assert.rejects(
@@ -277,7 +282,7 @@ test('night duty may finish on an OFF work date but new shifts cannot start that
       ),
     /overlaps/,
   );
-  const next = (await snapshot(concierge, '2026-11-24', now)).rows.find(
+  const next = (await snapshot(monitor, '2026-11-24', now)).rows.find(
     (r: any) => r.id === e.employee_id,
   );
   // A night shift without Time Out stays unconfirmed after its end, never on duty.
@@ -384,7 +389,7 @@ test('administrator leave assignment requires confirmed replacement and updates 
   assert.equal(leave.status, 'approved');
   assert.equal(leave.reviewed_by, admin.id);
   assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'cancelled');
-  const view = await snapshot(concierge, '2026-11-24', now);
+  const view = await snapshot(monitor, '2026-11-24', now);
   assert.equal(view.rows.find((r: any) => r.id === e.employee_id).status, 'On Leave');
   assert(!JSON.stringify(view).includes(assignment.reason));
   await mutate(
@@ -507,12 +512,12 @@ test('schedule overlap prevented by service and database', async () => {
     /overlaps/,
   );
 });
-test('drafts are hidden from employee and concierge snapshots', async () => {
+test('drafts are hidden from employee and monitoring snapshots', async () => {
   const e = await employee();
   await schedule(e, { state: 'draft' });
   assert.equal((await snapshot(e, '2026-11-24', now)).schedules.length, 0);
   assert.equal(
-    (await snapshot(concierge, '2026-11-24', now)).rows.find((r: any) => r.id === e.employee_id)
+    (await snapshot(monitor, '2026-11-24', now)).rows.find((r: any) => r.id === e.employee_id)
       .schedule,
     null,
   );
@@ -522,12 +527,12 @@ test('overnight duty appears on next day and clears after Time Out', async () =>
     s = await schedule(e, { work_date: '2026-11-23', start_time: '22:00', end_time: '06:00' }),
     night = new Date('2026-11-23T16:00:00Z');
   await mutate(e, 'attendance.in', { schedule_id: s.id }, night);
-  let r = (await snapshot(concierge, '2026-11-24', night)).rows.find(
+  let r = (await snapshot(monitor, '2026-11-24', night)).rows.find(
     (r: any) => r.id === e.employee_id,
   );
   assert.equal(r.availability, 'Currently On Duty');
   await mutate(e, 'attendance.out', { schedule_id: s.id }, new Date('2026-11-23T17:00:00Z'));
-  r = (await snapshot(concierge, '2026-11-24', new Date('2026-11-23T18:00:00Z'))).rows.find(
+  r = (await snapshot(monitor, '2026-11-24', new Date('2026-11-23T18:00:00Z'))).rows.find(
     (r: any) => r.id === e.employee_id,
   );
   assert.equal(r.status, 'Present');
@@ -574,17 +579,17 @@ test('pending leave does not change attendance; approved leave does', async () =
     },
     now,
   );
-  let r = (await snapshot(concierge, '2026-11-24', now)).rows.find(
+  let r = (await snapshot(monitor, '2026-11-24', now)).rows.find(
     (r: any) => r.id === e.employee_id,
   );
   assert.equal(r.status, 'Unconfirmed');
   const l = await one('SELECT id FROM leave_requests WHERE employee_id=?', e.employee_id);
   await mutate(admin, 'leave.review', { id: l.id, status: 'approved' }, now);
-  r = (await snapshot(concierge, '2026-11-24', now)).rows.find((r: any) => r.id === e.employee_id);
+  r = (await snapshot(monitor, '2026-11-24', now)).rows.find((r: any) => r.id === e.employee_id);
   assert.equal(r.status, 'On Leave');
 });
-test('concierge payload excludes confidential fields, account data and leave reasons', async () => {
-  const d = await snapshot(concierge, '2026-11-24', now),
+test('monitoring payload excludes confidential fields, account data and leave reasons', async () => {
+  const d = await snapshot(monitor, '2026-11-24', now),
     json = JSON.stringify(d);
   assert(!d.leaves && !d.employees && !d.audit && !d.profile);
   for (const key of [
@@ -685,7 +690,7 @@ test('historical dates suppress current availability', async () => {
   const e = await employee();
   await schedule(e);
   assert.equal(
-    (await snapshot(concierge, '2026-11-24', new Date('2026-11-25T04:00:00Z'))).rows.find(
+    (await snapshot(monitor, '2026-11-24', new Date('2026-11-25T04:00:00Z'))).rows.find(
       (r: any) => r.id === e.employee_id,
     ).availability,
     'Historical record',
@@ -771,7 +776,7 @@ test('a completed morning shift does not mask an upcoming second shift', async (
   await mutate(e, 'attendance.in', { schedule_id: first.id }, new Date('2026-11-23T22:00:00Z'));
   await mutate(e, 'attendance.out', { schedule_id: first.id }, new Date('2026-11-24T02:00:00Z'));
   await schedule(e, { start_time: '14:00', end_time: '22:00' });
-  const r = (await snapshot(concierge, '2026-11-24', now)).rows.find(
+  const r = (await snapshot(monitor, '2026-11-24', now)).rows.find(
     (r: any) => r.id === e.employee_id,
   );
   assert.equal(r.status, 'Present');

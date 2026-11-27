@@ -26,6 +26,13 @@ export async function migratePostgres() {
       await client.query(await readFile(resolve('database/postgres/001_staffconnect.sql'), 'utf8'));
       await client.query('INSERT INTO schema_migrations(version) VALUES($1)', ['001_staffconnect']);
     }
+    const monitor = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [
+      '002_monitor_role',
+    ]);
+    if (!monitor.rowCount) {
+      await client.query(await readFile(resolve('database/postgres/002_monitor_role.sql'), 'utf8'));
+      await client.query('INSERT INTO schema_migrations(version) VALUES($1)', ['002_monitor_role']);
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { configureTestDatabase } from './database-fixture.ts';
+await configureTestDatabase('department-access');
+const { all, one, run, verifyPassword } = await import('../src/lib/db.ts');
+const { provisionDepartmentAccounts } = await import('../src/lib/department-accounts.ts');
+const { mutate, snapshot } = await import('../src/lib/service.ts');
+const { login, changePassword } = await import('../src/lib/accounts.ts');
+let credentials: any[] = [];
+
+test('department provisioning creates two editors and seven monitors with unique private temporary credentials', async () => {
+  const result = await provisionDepartmentAccounts(async (items) => {
+    credentials = items;
+  });
+  assert.equal(result.created.length, 9);
+  assert.equal(new Set(credentials.map((a) => a.password)).size, 9);
+  const users = await all('SELECT * FROM users');
+  assert.equal(users.filter((a) => a.role === 'admin').length, 1);
+  assert.equal(users.filter((a) => a.role === 'concierge').length, 1);
+  assert.equal(users.filter((a) => a.role === 'monitor').length, 7);
+  for (const u of users) {
+    assert.equal(u.must_change, 1);
+    assert(verifyPassword(credentials.find((a) => a.email === u.email).password, u.password_hash));
+    assert.equal(u.employee_id, null);
+  }
+  assert.equal((await one('SELECT count(*) n FROM employees')).n, 0);
+  assert.equal((await one('SELECT count(*) n FROM departments')).n, 9);
+  assert(!JSON.stringify(await all('SELECT * FROM audit_logs')).includes(credentials[0].password));
+  const hashes = users.map((u) => u.password_hash);
+  const again = await provisionDepartmentAccounts(async (items) => {
+    assert.equal(items.length, 0);
+  });
+  assert.equal(again.created.length, 0);
+  assert.equal(again.existing.length, 9);
+  assert.deepEqual(
+    (await all('SELECT password_hash FROM users')).map((u) => u.password_hash),
+    hashes,
+  );
+});
+
+test('Concierge can create employees and create, edit, publish and remove schedules', async () => {
+  const editor = await one("SELECT * FROM users WHERE role='concierge'");
+  const secret = credentials.find((a) => a.email === editor.email).password;
+  await assert.rejects(
+    mutate(editor, 'department.save', { name: 'Premature' }),
+    /Set your own password/,
+  );
+  await changePassword(editor.id, secret, 'Concierge private replacement password');
+  editor.must_change = 0;
+  const department = await one("SELECT id FROM departments WHERE name='IT'");
+  await mutate(editor, 'employee.save', {
+    code: 'IT-001',
+    first_name: 'Test',
+    last_name: 'Person',
+    email: 'test.person@example.test',
+    department_id: department.id,
+    position: 'Technician',
+    hired_on: '2026-01-01',
+  });
+  const employee = await one("SELECT id FROM employees WHERE code='IT-001'");
+  await mutate(editor, 'schedule.save', {
+    employee_id: employee.id,
+    work_date: '2026-11-27',
+    start_time: '08:00',
+    end_time: '17:00',
+    state: 'draft',
+    remarks: 'Private internal note',
+  });
+  let schedule = await one('SELECT * FROM schedules WHERE employee_id=?', employee.id);
+  await mutate(editor, 'schedule.save', {
+    id: schedule.id,
+    employee_id: employee.id,
+    work_date: '2026-11-27',
+    start_time: '09:00',
+    end_time: '18:00',
+    state: 'draft',
+    remarks: 'Private internal note',
+  });
+  schedule = await one('SELECT * FROM schedules WHERE id=?', schedule.id);
+  assert(schedule.starts_at.includes('01:00:00'));
+  assert((await snapshot(editor, '2026-11-27')).schedules.some((s: any) => s.id === schedule.id));
+  const monitor = {
+    ...(await one("SELECT * FROM users WHERE role='monitor' LIMIT 1")),
+    must_change: 0,
+  };
+  assert(!(await snapshot(monitor, '2026-11-27')).schedules.some((s: any) => s.id === schedule.id));
+  await mutate(editor, 'schedule.state', { id: schedule.id, state: 'published' });
+  const view = await snapshot(monitor, '2026-11-27');
+  assert(view.schedules.some((s: any) => s.id === schedule.id));
+  assert(!JSON.stringify(view).includes('Private internal note'));
+  assert(!view.audit && !view.employees && !view.leaves && !view.retention_settings);
+  await mutate(editor, 'roster.settings.save', {
+    department_id: department.id,
+    title: 'IT Working Schedule',
+    copy_label: 'OFFICIAL COPY',
+    notes: 'Posted schedule',
+  });
+  await mutate(editor, 'schedule.delete', { id: schedule.id });
+  assert.equal(
+    (await one('SELECT state FROM schedules WHERE id=?', schedule.id)).state,
+    'cancelled',
+  );
+});
+
+test('all seven department accounts reject every data mutation even after password setup', async () => {
+  for (const monitor of await all("SELECT * FROM users WHERE role='monitor'")) {
+    const original = credentials.find((a) => a.email === monitor.email).password;
+    assert((await login(monitor.email, original)).token);
+    await changePassword(monitor.id, original, 'Private replacement for ' + monitor.name);
+    monitor.must_change = 0;
+    for (const action of [
+      'employee.save',
+      'employee.reset',
+      'department.save',
+      'roster.settings.save',
+      'schedule.save',
+      'schedule.delete',
+      'schedule.state',
+      'attendance.in',
+      'attendance.out',
+      'attendance.adjust',
+      'leave.submit',
+      'leave.assign',
+      'leave.review',
+      'settings.save',
+      'profile.save',
+    ])
+      await assert.rejects(mutate(monitor, action, {}), (e: any) => e.status === 403);
+  }
+});
+
+test('failed private credential delivery rolls back new accounts and preserves existing ones', async () => {
+  const treasury = await one("SELECT * FROM users WHERE email='treasury@onyx'");
+  await run("UPDATE users SET email='original-treasury@onyx' WHERE id=?", treasury.id);
+  await assert.rejects(
+    provisionDepartmentAccounts(async () => {
+      throw Error('Delivery failed');
+    }),
+    /Delivery failed/,
+  );
+  assert.equal(await one("SELECT id FROM users WHERE email='treasury@onyx'"), undefined);
+  assert.equal((await one('SELECT id FROM users WHERE id=?', treasury.id)).id, treasury.id);
+});
+
+test('staged provisioning keeps monitoring logins disabled until the new deployment is verified', async () => {
+  for (const account of await all('SELECT id,email FROM users'))
+    await run('UPDATE users SET email=? WHERE id=?', 'previous-' + account.email, account.id);
+  let staged: any[] = [];
+  await provisionDepartmentAccounts(
+    async (items) => {
+      staged = items;
+    },
+    { pendingMonitors: true },
+  );
+  for (const account of staged) {
+    const stored = await one('SELECT active,must_change FROM users WHERE email=?', account.email);
+    assert.equal(stored.must_change, 1);
+    assert.equal(stored.active, account.role === 'monitor' ? 0 : 1);
+    if (account.role === 'monitor')
+      await assert.rejects(login(account.email, account.password), /incorrect/);
+  }
+  assert.equal(staged.length, 9);
+});

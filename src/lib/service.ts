@@ -188,6 +188,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     };
   });
   const result: Row = {
+    access_version: 'department-monitoring-v1',
     user: {
       id: user.id,
       name: user.name,
@@ -202,7 +203,29 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     departments: await all('SELECT * FROM departments ORDER BY name'),
     grace_minutes: grace,
   };
-  if (user.role !== 'concierge') {
+  if (user.role === 'monitor') {
+    const published = await all(
+      `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.state='published' AND e.active=1 AND s.work_date BETWEEN ? AND ? ORDER BY s.starts_at`,
+      addDays(selected, -7),
+      addDays(selected, 35),
+    );
+    result.schedules = published.map((s) => ({
+      ...safeSchedule(s),
+      state: 'published',
+      employee_name: s.employee_name,
+      code: s.code,
+      department: s.department,
+    }));
+    result.roster_settings = await all(
+      'SELECT department_id,title,copy_label,notes FROM department_rosters',
+    );
+    result.roster_leaves = await all(
+      "SELECT employee_id,starts_on,ends_on,status,'LEAVE' type_name FROM leave_requests WHERE status='approved' AND starts_on<=? AND ends_on>=?",
+      addDays(selected, 35),
+      addDays(selected, -7),
+    );
+  }
+  if (user.role !== 'monitor') {
     result.schedules = await all(
       `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department,EXISTS(SELECT 1 FROM attendance_records a WHERE a.schedule_id=s.id) attendance_locked FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? "AND s.employee_id=? AND s.state='published'" : ''} ORDER BY s.starts_at`,
       addDays(selected, -7),
@@ -215,7 +238,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     );
     result.leave_types = await all('SELECT * FROM leave_types WHERE active=1');
   }
-  if (user.role === 'admin') {
+  if (['admin', 'concierge'].includes(user.role)) {
     result.employees = await all(
       'SELECT e.*,u.role,d.name department FROM employees e JOIN departments d ON d.id=e.department_id LEFT JOIN users u ON u.employee_id=e.id ORDER BY e.first_name',
     );
@@ -263,8 +286,8 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'settings.save',
   ];
   if (employeeActions.includes(action)) requireRole(user, 'employee');
-  else if (adminActions.includes(action)) requireRole(user, 'admin');
-  else if (action === 'leave.review') requireRole(user, 'admin', 'employee');
+  else if (adminActions.includes(action)) requireRole(user, 'admin', 'concierge');
+  else if (action === 'leave.review') requireRole(user, 'admin', 'concierge', 'employee');
   else throw new AppError('Unknown action.', 404);
   const requiredIds: Record<string, string[]> = {
     'employee.save': ['department_id'],
@@ -291,7 +314,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
   }
   return await transaction(async () => {
     if (action === 'employee.save') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       assert(
         data.role === undefined || data.role === 'employee',
         'Employee records cannot assign administrator or concierge access.',
@@ -387,7 +410,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return { message: 'Employee updated.' };
     }
     if (action === 'employee.reset') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       const e = await one(
         "SELECT u.id FROM users u WHERE employee_id=? AND role='employee'",
         data.id,
@@ -407,7 +430,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       };
     }
     if (action === 'department.save') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       const name = typedText(data.name, 'department name', 'letters', 100),
         id = data.id || randomUUID(),
         active = data.active === false || data.active === 0 ? 0 : 1;
@@ -428,7 +451,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return { message: 'Department saved.' };
     }
     if (action === 'roster.settings.save') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       assert(
         await one('SELECT id FROM departments WHERE id=?', data.department_id),
         'Department not found.',
@@ -458,7 +481,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return { message: 'Department schedule heading and notes saved.' };
     }
     if (action === 'schedule.save') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       assert(
         await one('SELECT id FROM employees WHERE id=? AND active=1', data.employee_id),
         'Select an active employee.',
@@ -566,14 +589,16 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       });
       return {
         message:
-          (state === 'draft' ? 'Draft saved. Only administrators can see it.' : 'Schedule saved.') +
+          (state === 'draft'
+            ? 'Draft saved. Only Admin and Concierge can see it.'
+            : 'Schedule saved.') +
           (purged
             ? ` Oldest completed schedule (${purged.work_date}) and its attendance were permanently removed under your storage policy.`
             : ''),
       };
     }
     if (action === 'schedule.delete') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       const s = await one('SELECT * FROM schedules WHERE id=?', data.id);
       assert(s, 'Schedule not found.', 404);
       assert(
@@ -598,7 +623,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return { message: 'Schedule removed from the roster. Its history has been retained.' };
     }
     if (action === 'schedule.state') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       const s = await one('SELECT * FROM schedules WHERE id=?', data.id);
       assert(s, 'Schedule not found.', 404);
       assert(['published', 'cancelled'].includes(data.state), 'Choose a valid schedule state.');
@@ -676,7 +701,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       };
     }
     if (action === 'attendance.adjust') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       const reason = text(data.reason, 'correction reason', 1000),
         s = await one(
           "SELECT * FROM schedules WHERE id=? AND state='published' AND type<>'day_off'",
@@ -755,7 +780,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return { message: 'Attendance updated with an audit record.' };
     }
     if (action === 'leave.assign') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       const employee = await one(
         'SELECT id FROM employees WHERE id=? AND active=1',
         data.employee_id,
@@ -917,7 +942,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
           403,
         );
       } else {
-        requireRole(user, 'admin');
+        requireRole(user, 'admin', 'concierge');
         assert(
           ['approved', 'rejected', 'cancelled'].includes(data.status),
           'Choose a valid decision.',
@@ -970,7 +995,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return { message: 'Contact information saved.' };
     }
     if (action === 'settings.save') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       const grace = integer(data.grace_minutes, 'Grace period');
       assert(
         Number.isInteger(grace) && grace >= 0 && grace <= 60,

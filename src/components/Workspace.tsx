@@ -49,13 +49,24 @@ import {
 import { addDays, today, type Row } from '@/lib/domain';
 type Icon = typeof Users;
 const nav: Record<string, { view: string; label: string; icon: Icon }[]> = {
-  concierge: [
+  monitor: [
     { view: 'dashboard', label: 'Overview', icon: LayoutDashboard },
     { view: 'availability', label: 'Employee availability', icon: Users },
+    { view: 'schedules', label: 'Department schedules', icon: CalendarDays },
     { view: 'attendance', label: 'Daily attendance', icon: CalendarCheck2 },
     { view: 'departments', label: 'Department directory', icon: Building2 },
   ],
   admin: [
+    { view: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+    { view: 'employees', label: 'Employees', icon: Users },
+    { view: 'departments', label: 'Departments', icon: Building2 },
+    { view: 'schedules', label: 'Employee scheduling', icon: CalendarDays },
+    { view: 'attendance', label: 'Attendance monitoring', icon: FileClock },
+    { view: 'leave', label: 'Leave management', icon: DoorOpen },
+    { view: 'audit', label: 'Audit trail', icon: ShieldCheck },
+    { view: 'settings', label: 'System settings', icon: Settings2 },
+  ],
+  concierge: [
     { view: 'dashboard', label: 'Overview', icon: LayoutDashboard },
     { view: 'employees', label: 'Employees', icon: Users },
     { view: 'departments', label: 'Departments', icon: Building2 },
@@ -198,7 +209,7 @@ function localInput(v?: string) {
 export default function Workspace({ initial, view }: { initial: Row; view: string }) {
   const [data, setData] = useState(initial),
     [selected, setSelected] = useState(() =>
-      initial.user.role === 'admin' && view === 'schedules'
+      initial.user.role !== 'employee' && view === 'schedules'
         ? companyCutoff(initial.selected).start
         : initial.selected,
     ),
@@ -215,13 +226,15 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
     [page, setPage] = useState(0),
     [modal, setModal] = useState<Row | null>(null),
     [mobile, setMobile] = useState(false),
-    [scheduleView, setScheduleView] = useState(initial.user.role === 'admin' ? 'roster' : 'week'),
+    [scheduleView, setScheduleView] = useState(
+      initial.user.role !== 'employee' ? 'roster' : 'week',
+    ),
     [showRemovedSchedules, setShowRemovedSchedules] = useState(false),
     [lastSync, setLastSync] = useState(initial.server_time);
   const user = data.user,
-    admin = user.role === 'admin',
+    admin = ['admin', 'concierge'].includes(user.role),
     employee = user.role === 'employee',
-    concierge = user.role === 'concierge';
+    monitor = user.role === 'monitor';
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const requestId = useRef(0);
@@ -488,7 +501,13 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           <Brand />
         </Link>
         <div className="workspace-label">
-          {admin ? 'ADMINISTRATION' : employee ? 'EMPLOYEE PORTAL' : 'CONCIERGE WORKSPACE'}
+          {user.role === 'concierge'
+            ? 'CONCIERGE WORKSPACE'
+            : admin
+              ? 'ADMINISTRATION'
+              : employee
+                ? 'EMPLOYEE PORTAL'
+                : 'DEPARTMENT MONITORING'}
         </div>
         <nav>
           {nav[user.role].map((n) => (
@@ -540,7 +559,13 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             <div>
               <strong>{user.name}</strong>
               <small>
-                {admin ? 'Administrator' : employee ? 'Employee' : 'Concierge'}
+                {user.role === 'concierge'
+                  ? 'Concierge'
+                  : admin
+                    ? 'Administrator'
+                    : employee
+                      ? 'Employee'
+                      : 'View only'}
                 <ShieldCheck size={12} />
               </small>
             </div>
@@ -574,8 +599,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           <div className="page-heading">
             <div>
               <div className="eyebrow">
-                {concierge
-                  ? 'CONCIERGE PORTAL'
+                {monitor
+                  ? 'DEPARTMENT MONITORING'
                   : admin
                     ? 'OPERATIONS AT A GLANCE'
                     : 'EMPLOYEE PORTAL'}
@@ -590,7 +615,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   : view === 'dashboard' || view === 'availability'
                     ? 'The right people. The right place. Right now.'
                     : view === 'schedules'
-                      ? 'Plan every shift with clarity, including overnight operations.'
+                      ? monitor
+                        ? 'View published department schedules, including overnight operations.'
+                        : 'Plan every shift with clarity, including overnight operations.'
                       : view === 'leave'
                         ? 'Manage time away with a clear approval history.'
                         : 'A connected view of your people and operations.'}
@@ -762,7 +789,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 </button>
                 <span>
                   <ShieldCheck size={13} />
-                  {concierge ? 'View-only access' : 'Authorized operational access'}
+                  {monitor ? 'View-only access' : 'Authorized operational access'}
                 </span>
               </div>
               <div className="attendance-grid">
@@ -1375,15 +1402,15 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 })}
             </div>
           )}
-          {view === 'schedules' && !concierge && (
+          {view === 'schedules' && (
             <section className="panel">
               <div className="panel-title">
                 <div>
-                  <h2>{admin ? 'Department working schedule' : 'My schedule'}</h2>
+                  <h2>{employee ? 'My schedule' : 'Department working schedule'}</h2>
                   <p>Philippine time · Overnight shifts continue into the next date.</p>
                 </div>
                 <div className="segmented">
-                  {admin && (
+                  {!employee && (
                     <button
                       className={scheduleView === 'roster' ? 'active' : ''}
                       onClick={() => setScheduleView('roster')}
@@ -1447,9 +1474,10 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   </button>
                 </div>
               )}
-              {admin && scheduleView === 'roster' ? (
+              {!employee && scheduleView === 'roster' ? (
                 <DepartmentRoster
                   data={data}
+                  readOnly={monitor}
                   start={selected}
                   onStartChange={setSelected}
                   busy={busy}
@@ -1461,7 +1489,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   onLeave={(row) => setModal({ kind: 'adminLeave', row })}
                   onEdit={(row) =>
                     setModal({
-                      kind: row.attendance_locked ? 'shiftDetail' : 'schedule',
+                      kind: monitor || row.attendance_locked ? 'shiftDetail' : 'schedule',
                       row,
                       roster: true,
                     })
@@ -1602,7 +1630,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               )}
             </section>
           )}
-          {view === 'leave' && !concierge && (
+          {view === 'leave' && !monitor && (
             <section className="panel">
               <div className="panel-title">
                 <div>
@@ -1996,7 +2024,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             </span>
             <span>
               <ShieldCheck size={13} />
-              {concierge ? 'Read-only workspace' : 'Role-protected workspace'}
+              {monitor ? 'Read-only workspace' : 'Role-protected workspace'}
               <i />
               Asia/Manila · UTC+8
             </span>

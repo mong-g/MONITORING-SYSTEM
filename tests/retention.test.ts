@@ -170,10 +170,10 @@ test('failed saves roll back cleanup and attendance removal', async () => {
   assert(await one('SELECT id FROM attendance_records WHERE schedule_id=?', old));
   assert.equal((await one('SELECT count(*) n FROM schedules')).n, 1);
 });
-test('only admins can enable cleanup and at least three months must be retained', async () => {
+test('only editing accounts can enable cleanup and at least three months must be retained', async () => {
   await assert.rejects(
     mutate(
-      { ...admin, role: 'concierge' },
+      { ...admin, role: 'monitor' },
       'settings.save',
       { grace_minutes: '5', retention_enabled: true, retention_months: '3' },
       now,

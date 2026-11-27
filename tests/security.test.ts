@@ -1,4 +1,4 @@
-import {configureTestDatabase} from './database-fixture.ts';
+import { configureTestDatabase } from './database-fixture.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -172,7 +172,7 @@ test('invalid record selectors are rejected before database binding and protecte
       (e: any) => e.status === 400,
     );
   await assert.rejects(
-    async () => await mutate({ ...u, role: 'concierge' }, 'schedule.delete', {}),
+    async () => await mutate({ ...u, role: 'monitor' }, 'schedule.delete', {}),
     (e: any) => e.status === 403,
   );
 });

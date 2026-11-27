@@ -28,7 +28,7 @@ export async function GET(
         },
       );
     if (path === 'storage') {
-      requireRole(user, 'admin');
+      requireRole(user, 'admin', 'concierge');
       return NextResponse.json(await storageStatus(), { headers: { 'Cache-Control': 'no-store' } });
     }
     throw new AppError('Endpoint not found.', 404);

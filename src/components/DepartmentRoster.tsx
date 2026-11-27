@@ -28,6 +28,7 @@ import {
 } from '@/lib/roster';
 
 type Props = {
+  readOnly?: boolean;
   data: Row;
   start: string;
   onStartChange: (date: string) => void;
@@ -41,6 +42,7 @@ type Props = {
 
 export default function DepartmentRoster({
   data,
+  readOnly = false,
   start,
   onStartChange,
   onEdit,
@@ -70,7 +72,8 @@ export default function DepartmentRoster({
   }, [start, cutoffStart, onStartChange]);
   const department = data.departments.find((d: Row) => d.id === departmentId);
   const settings = data.roster_settings?.find((s: Row) => s.department_id === departmentId);
-  const employees = data.employees.filter(
+  const leaves = data.roster_leaves || data.leaves || [];
+  const employees = (data.employees || data.rows).filter(
     (e: Row) =>
       e.department_id === departmentId &&
       (e.active ||
@@ -183,14 +186,16 @@ export default function DepartmentRoster({
             <ChevronRight size={17} />
           </button>
         </div>
-        <button
-          className="secondary"
-          onClick={() => setEditHeading(!editHeading)}
-          disabled={!department}
-        >
-          <Pencil size={15} />
-          Edit heading & notes
-        </button>
+        {!readOnly && (
+          <button
+            className="secondary"
+            onClick={() => setEditHeading(!editHeading)}
+            disabled={!department}
+          >
+            <Pencil size={15} />
+            Edit heading & notes
+          </button>
+        )}
         <button
           className="secondary"
           onClick={() => window.print()}
@@ -200,7 +205,7 @@ export default function DepartmentRoster({
           Print roster
         </button>
       </div>
-      {editHeading && department && (
+      {!readOnly && editHeading && department && (
         <ValidatedForm
           className="roster-heading-form"
           key={departmentId + ':' + (settings?.updated_at || 'new')}
@@ -259,7 +264,9 @@ export default function DepartmentRoster({
         <span>
           {loading
             ? 'Loading selected dates…'
-            : 'Click a shift or empty cell to edit. Dates use Philippine time.'}
+            : readOnly
+              ? 'View published shifts. Dates use Philippine time.'
+              : 'Click a shift or empty cell to edit. Dates use Philippine time.'}
         </span>
       </div>
       <div className="roster-search-row">
@@ -277,14 +284,16 @@ export default function DepartmentRoster({
             </button>
           )}
         </div>
-        <button
-          className="subtle-button"
-          disabled={!department?.active}
-          onClick={() => onAddEmployee(departmentId)}
-        >
-          <Plus size={16} />
-          Add employee to department
-        </button>
+        {!readOnly && (
+          <button
+            className="subtle-button"
+            disabled={!department?.active}
+            onClick={() => onAddEmployee(departmentId)}
+          >
+            <Plus size={16} />
+            Add employee to department
+          </button>
+        )}
       </div>
       <div
         className="roster-scroll"
@@ -295,8 +304,10 @@ export default function DepartmentRoster({
         <div className="department-roster-sheet">
           <table className="roster-table">
             <caption className="sr-only">
-              {department?.name} working schedule. {cutoffStart} through {end}. Select a cell to
-              edit its assignment.
+              {department?.name} working schedule. {cutoffStart} through {end}.{' '}
+              {readOnly
+                ? 'Published schedules, view only.'
+                : 'Select a cell to edit its assignment.'}
             </caption>
             <colgroup>
               <col className="roster-number-col" />
@@ -372,7 +383,7 @@ export default function DepartmentRoster({
                   </th>
                   {dates.map((date) => {
                     const shifts = assigned.get(e.id + ':' + date) || [];
-                    const leave = data.leaves.find(
+                    const leave = leaves.find(
                       (l: Row) =>
                         l.employee_id === e.id &&
                         l.status === 'approved' &&
@@ -385,19 +396,23 @@ export default function DepartmentRoster({
                           {shifts.map((s) => (
                             <button
                               key={s.id}
-                              className={`roster-shift ${rosterColor(s)} ${s.state === 'draft' ? 'roster-draft' : ''} ${rosterLeaveConflict(s, data.leaves) ? 'roster-conflict' : ''}`}
+                              className={`roster-shift ${rosterColor(s)} ${s.state === 'draft' ? 'roster-draft' : ''} ${rosterLeaveConflict(s, leaves) ? 'roster-conflict' : ''}`}
                               disabled={loading || busy}
-                              aria-label={`${s.attendance_locked ? 'View recorded' : 'Edit'} schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}${s.state === 'draft' ? ', draft' : ''}`}
+                              aria-label={`${readOnly ? 'View' : s.attendance_locked ? 'View recorded' : 'Edit'} schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}${s.state === 'draft' ? ', draft' : ''}`}
                               onClick={() => onEdit(s)}
                               title={
-                                s.attendance_locked
-                                  ? 'Attendance has been recorded. View the original shift.'
-                                  : `Click to edit or delete: ${s.name}${s.remarks ? ' · ' + s.remarks : ''}`
+                                readOnly
+                                  ? 'View published schedule'
+                                  : s.attendance_locked
+                                    ? 'Attendance has been recorded. View the original shift.'
+                                    : `Click to edit or delete: ${s.name}${s.remarks ? ' · ' + s.remarks : ''}`
                               }
                             >
                               <span>{rosterLabel(s)}</span>
                               <small>
-                                {s.attendance_locked ? (
+                                {readOnly ? (
+                                  'PUBLISHED'
+                                ) : s.attendance_locked ? (
                                   <>
                                     <LockKeyhole size={11} />
                                     Recorded
@@ -417,12 +432,13 @@ export default function DepartmentRoster({
                                   </>
                                 )}
                               </small>
-                              {rosterLeaveConflict(s, data.leaves) && (
+                              {rosterLeaveConflict(s, leaves) && (
                                 <small className="roster-conflict-label">Leave conflict</small>
                               )}
                             </button>
                           ))}
-                          {!!shifts.length &&
+                          {!readOnly &&
+                            !!shifts.length &&
                             shifts.some((s) => !s.attendance_locked) &&
                             !!e.active && (
                               <div className="roster-assignment-actions">
@@ -455,23 +471,24 @@ export default function DepartmentRoster({
                           {leave && (
                             <button
                               className="roster-shift leave"
-                              disabled={loading || busy}
-                              aria-label={`Edit leave for ${e.first_name} ${e.last_name} on ${date}`}
+                              disabled={readOnly || loading || busy}
+                              aria-label={`${readOnly ? 'View' : 'Edit'} leave for ${e.first_name} ${e.last_name} on ${date}`}
                               onClick={() => onLeave(leave)}
                             >
                               LEAVE{shifts.length > 0 && <small>Review conflict</small>}
                             </button>
                           )}
-                          {!shifts.length && !leave ? (
+                          {!shifts.length && !leave && !readOnly ? (
                             <button
                               className="roster-empty-cell"
-                              disabled={loading || busy || !e.active}
+                              disabled={readOnly || loading || busy || !e.active}
                               aria-label={`Assign shift for ${e.first_name} ${e.last_name} on ${date}`}
                               onClick={() => addShift(e, date)}
                             >
                               <Plus size={15} />
                             </button>
                           ) : (
+                            !readOnly &&
                             !!shifts.length &&
                             !leave &&
                             !!e.active &&
@@ -522,17 +539,21 @@ export default function DepartmentRoster({
               <i className="roster-on-leave" />
               LEAVE (approved)
             </span>
-            <span>
-              <i className="roster-draft-key" />
-              Draft
-            </span>
+            {!readOnly && (
+              <span>
+                <i className="roster-draft-key" />
+                Draft
+              </span>
+            )}
           </div>
           <Watermark printOnly />
         </div>
       </div>
       <p className="roster-footnote">
-        Shift colors follow the start time. Custom times are displayed in each cell. Drafts are
-        visible only to administrators. Recorded attendance locks the original shift.
+        Shift colors follow the start time. Custom times are displayed in each cell.{' '}
+        {readOnly
+          ? 'Published schedules are displayed with view-only access.'
+          : 'Drafts are visible only to Admin and Concierge. Recorded attendance locks the original shift.'}
       </p>
     </div>
   );
