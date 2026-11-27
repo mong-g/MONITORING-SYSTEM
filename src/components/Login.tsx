@@ -18,10 +18,8 @@ export default function Login() {
         <div>
           <div className="eyebrow">BUILT FOR AROUND-THE-CLOCK OPERATIONS</div>
           <h1>
-            Connected teams.
-            <br />
-            Seamless shifts.
-            <br />
+            Connected teams. <br />
+            Seamless shifts. <br />
             <em>24/7 operations.</em>
           </h1>
           <p>One place to connect schedules, attendance, and real-time employee availability.</p>
