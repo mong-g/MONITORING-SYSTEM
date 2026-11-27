@@ -197,3 +197,27 @@ test('editing an employee profile cannot overwrite its IT-managed login name', a
   );
   assert.equal((await login('staff.login', created.temporary_password)).user.id, account.id);
 });
+
+test('the department password form checks a supplied current password and still allows IT recovery', async () => {
+  const target = users[3];
+  const before = await one('SELECT password_hash FROM users WHERE id=?', target.id);
+  const previous = await login(target.email, 'q');
+  await assert.rejects(
+    mutate(it, 'account.password.set', {
+      id: target.id,
+      current_password: 'incorrect',
+      password: 'n',
+    }),
+    /Current password is incorrect/,
+  );
+  assert.equal(
+    (await one('SELECT password_hash FROM users WHERE id=?', target.id)).password_hash,
+    before.password_hash,
+  );
+  assert(await sessionUser(previous.token));
+  await mutate(it, 'account.password.set', { id: target.id, current_password: 'q', password: 'n' });
+  assert.equal(await sessionUser(previous.token), null);
+  assert((await login(target.email, 'n')).token);
+  await mutate(it, 'account.password.set', { id: target.id, current_password: '', password: 'r' });
+  assert((await login(target.email, 'r')).token);
+});

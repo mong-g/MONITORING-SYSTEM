@@ -1,5 +1,5 @@
 import { randomUUID, randomBytes } from 'node:crypto';
-import { all, one, run, transaction, hashPassword, tokenHash } from './db.ts';
+import { all, one, run, transaction, hashPassword, tokenHash, verifyPassword } from './db.ts';
 import { today, addDays, shiftBounds, attendanceState, overlaps, type Row } from './domain.ts';
 import { inputError, type InputRule } from './validation.ts';
 import { pruneForNewSchedule } from './retention.ts';
@@ -489,8 +489,18 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         typeof data.password === 'string' && !!data.password.trim() && data.password.length <= 256,
         'Enter a nonblank password.',
       );
-      const target = await one('SELECT id FROM users WHERE id=?', data.id);
+      const target = await one('SELECT id,password_hash FROM users WHERE id=?', data.id);
       assert(target, 'Account not found.', 404);
+      if (data.current_password !== undefined && data.current_password !== '') {
+        assert(
+          typeof data.current_password === 'string' && data.current_password.length <= 256,
+          'Enter a valid current password.',
+        );
+        assert(
+          verifyPassword(data.current_password, target.password_hash),
+          'Current password is incorrect.',
+        );
+      }
       await run(
         'UPDATE users SET password_hash=?,must_change=0 WHERE id=?',
         hashPassword(data.password),

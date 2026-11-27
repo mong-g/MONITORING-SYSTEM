@@ -10,6 +10,7 @@ import ScheduleEditor from './ScheduleEditor';
 import AdminLeaveEditor from './AdminLeaveEditor';
 import AccountPasswordManager from './AccountPasswordManager';
 import PasswordInput from './PasswordInput';
+import Modal from './Modal';
 import { companyCutoff } from '@/lib/roster';
 import {
   Activity,
@@ -163,45 +164,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       {label}
       {children}
     </label>
-  );
-}
-function Modal({
-  title,
-  children,
-  onClose,
-  wide = false,
-}: {
-  title: string;
-  children: React.ReactNode;
-  onClose: () => void;
-  wide?: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    d?.showModal();
-    return () => d?.close();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      className={`modal ${wide ? 'modal-wide' : ''}`}
-      onCancel={onClose}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="modal-head">
-        <div>
-          <span className="eyebrow">ONYX STAFFCONNECT</span>
-          <h2>{title}</h2>
-        </div>
-        <button className="icon-button" aria-label="Close dialog" onClick={onClose}>
-          <X size={20} />
-        </button>
-      </div>
-      {children}
-    </dialog>
   );
 }
 function localInput(v?: string) {
@@ -1837,6 +1799,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             <AccountPasswordManager
               accounts={data.accounts || []}
               currentId={user.id}
+              error={error}
+              onClearError={() => setError('')}
               busy={busy}
               onSave={(values) => action('account.password.set', values)}
               onSaveLogin={(values) => action('account.login.set', values)}
