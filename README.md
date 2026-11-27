@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ONYX StaffConnect
 
 One System. Every Schedule. Instant Availability.
@@ -198,3 +199,6 @@ Phase 2: report filters, Excel/PDF/CSV exports, bulk and recurring scheduling, n
 Phase 3: QR attendance, biometric integration, and payroll integration, each behind a separate integration boundary.
 
 Hosted Supabase Auth/Realtime, production RLS enforcement for a future PostgreSQL port, deployment, load testing, and organizational security/privacy acceptance remain future deployment work. No Phase 2 or Phase 3 features are represented by nonfunctional buttons.
+=======
+# MONITORING-SYSTEM
+>>>>>>> a0f98e4da2ebb1a89ab7e5bc9922cc9e4848cee7
