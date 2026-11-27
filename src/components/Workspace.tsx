@@ -9,6 +9,7 @@ import DepartmentRoster from './DepartmentRoster';
 import ScheduleEditor from './ScheduleEditor';
 import AdminLeaveEditor from './AdminLeaveEditor';
 import AccountPasswordManager from './AccountPasswordManager';
+import PasswordInput from './PasswordInput';
 import { companyCutoff } from '@/lib/roster';
 import {
   Activity,
@@ -85,7 +86,7 @@ const nav: Record<string, { view: string; label: string; icon: Icon }[]> = {
     { view: 'profile', label: 'My profile', icon: Users },
   ],
 };
-nav.it = [...nav.monitor, { view: 'accounts', label: 'Password management', icon: KeyRound }];
+nav.it = [...nav.monitor, { view: 'accounts', label: 'Account management', icon: KeyRound }];
 const colors: Record<string, string> = {
   Present: 'green',
   'Currently On Duty': 'green',
@@ -1838,6 +1839,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               currentId={user.id}
               busy={busy}
               onSave={(values) => action('account.password.set', values)}
+              onSaveLogin={(values) => action('account.login.set', values)}
               onOwnPassword={() => setModal({ kind: 'password' })}
             />
           )}
@@ -2570,8 +2572,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               }}
             >
               <Field label="Current or temporary password">
-                <input
-                  type="password"
+                <PasswordInput
+                  visibilityLabel="Current or temporary password"
                   name="current_password"
                   autoComplete="current-password"
                   required
@@ -2579,8 +2581,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 />
               </Field>
               <Field label="New password">
-                <input
-                  type="password"
+                <PasswordInput
+                  visibilityLabel="New password"
                   name="password"
                   autoComplete="new-password"
                   required

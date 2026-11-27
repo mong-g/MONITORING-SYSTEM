@@ -71,12 +71,15 @@ export default function Login() {
           <h2>Your workday starts here.</h2>
           <p>Sign in with your authorized employee account.</p>
           <label>
-            Work email
+            Login name
             <input
               name="email"
-              type="email"
+              type="text"
               autoComplete="username"
-              placeholder="you@onyx.example"
+              placeholder="Enter your login name"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={200}
               required
             />
           </label>

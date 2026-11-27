@@ -188,7 +188,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     };
   });
   const result: Row = {
-    access_version: 'it-security-v1',
+    access_version: 'it-account-management-v2',
     user: {
       id: user.id,
       name: user.name,
@@ -289,7 +289,11 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'leave.assign',
     'settings.save',
   ];
-  if (['account.password.set', 'employee.reset', 'department.delete'].includes(action))
+  if (
+    ['account.password.set', 'account.login.set', 'employee.reset', 'department.delete'].includes(
+      action,
+    )
+  )
     requireRole(user, 'it');
   else if (employeeActions.includes(action)) requireRole(user, 'employee');
   else if (adminActions.includes(action)) requireRole(user, 'admin', 'concierge');
@@ -299,6 +303,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'employee.save': ['department_id'],
     'employee.reset': ['id'],
     'account.password.set': ['id'],
+    'account.login.set': ['id'],
     'department.delete': ['id'],
     'roster.settings.save': ['department_id'],
     'schedule.save': ['employee_id'],
@@ -367,8 +372,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
           id,
         );
         await run(
-          'UPDATE users SET email=?,name=?,active=? WHERE employee_id=?',
-          email,
+          'UPDATE users SET name=?,active=? WHERE employee_id=?',
           `${first} ${last}`,
           active,
           id,
@@ -435,6 +439,47 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return {
         message: 'Temporary password issued. Existing sessions have been revoked.',
         temporary_password: password,
+      };
+    }
+    if (action === 'account.login.set') {
+      requireRole(user, 'it');
+      const loginName = text(data.login_name, 'login name', 200).toLowerCase();
+      assert(
+        !/[\s\x00-\x1f\x7f]/u.test(loginName),
+        'Login names cannot contain spaces or control characters.',
+      );
+      const target = await one('SELECT id,email FROM users WHERE id=?', data.id);
+      assert(target, 'Account not found.', 404);
+      assert(
+        !(await one(
+          'SELECT id FROM users WHERE lower(email)=lower(?) AND id<>?',
+          loginName,
+          target.id,
+        )),
+        'This login name is already in use.',
+        409,
+      );
+      if (target.email === loginName) return { message: 'Login name is already up to date.' };
+      await run('UPDATE users SET email=? WHERE id=?', loginName, target.id);
+      await run('DELETE FROM sessions WHERE user_id=?', target.id);
+      await run(
+        'DELETE FROM login_attempts WHERE key=? OR key=?',
+        tokenHash(String(target.email).trim().toLowerCase()),
+        tokenHash(loginName),
+      );
+      await audit(
+        user,
+        'account.login_updated',
+        target.id,
+        { login_name: target.email },
+        { login_name: loginName },
+        'Login name changed by IT',
+      );
+      return {
+        message:
+          target.id === user.id
+            ? 'Your login name changed. Sign in again with the new login name and your existing password.'
+            : 'Login name updated. The account must sign in again with its new login name and existing password.',
       };
     }
     if (action === 'account.password.set') {

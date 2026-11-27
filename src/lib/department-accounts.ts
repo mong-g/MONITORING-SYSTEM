@@ -3,7 +3,7 @@ import { one, run, transaction, hashPassword } from './db.ts';
 import { initializeDefaults } from './bootstrap.ts';
 
 export const DEPARTMENT_ACCOUNTS = [
-  { email: 'admin@onyx', name: 'Elijah Ortega', role: 'admin' },
+  { email: 'admin@onyx', name: 'ADMIN', role: 'admin' },
   { email: 'concierge@onyx', name: 'CONCIERGE', role: 'concierge' },
   { email: 'it@onyx', name: 'IT', role: 'it' },
   { email: 'bar@onyx', name: 'BAR', role: 'monitor' },
@@ -28,7 +28,10 @@ export async function provisionDepartmentAccounts(
     const existing: string[] = [];
     for (const account of DEPARTMENT_ACCOUNTS) {
       const found = await one(
-        'SELECT id,role,active FROM users WHERE lower(email)=lower(?)',
+        'SELECT id,email,role,active FROM users WHERE lower(email)=lower(?) OR (role=? AND lower(name)=lower(?)) ORDER BY CASE WHEN lower(email)=lower(?) THEN 0 ELSE 1 END LIMIT 1',
+        account.email,
+        account.role,
+        account.name,
         account.email,
       );
       if (found) {
@@ -39,7 +42,7 @@ export async function provisionDepartmentAccounts(
           throw new Error(
             'An existing department login has a different role or is deactivated. No accounts were changed.',
           );
-        existing.push(account.email);
+        existing.push(found.email);
         continue;
       }
       const password = randomBytes(24).toString('base64url');
@@ -57,7 +60,7 @@ export async function provisionDepartmentAccounts(
       credentials.push({ ...account, password });
     }
     const administrator = await one(
-      "SELECT id FROM users WHERE lower(email)='admin@onyx' AND active=1",
+      "SELECT id FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1",
     );
     for (const account of credentials) {
       const created = await one('SELECT id FROM users WHERE email=?', account.email);

@@ -131,9 +131,26 @@ test('six monitoring accounts cannot change passwords or mutate operational data
   }
 });
 
+test('provisioning preserves renamed portal logins without creating duplicate department accounts', async () => {
+  const account = await one("SELECT id,password_hash FROM users WHERE email='bar@onyx'");
+  await run('UPDATE users SET email=? WHERE id=?', 'bar.renamed', account.id);
+  const result = await provisionDepartmentAccounts(async (items) => {
+    assert.equal(items.length, 0);
+  });
+  assert.equal(result.created.length, 0);
+  assert.equal(
+    (await one('SELECT password_hash FROM users WHERE id=?', account.id)).password_hash,
+    account.password_hash,
+  );
+  assert.equal(await one("SELECT id FROM users WHERE email='bar@onyx'"), undefined);
+});
+
 test('failed private credential delivery rolls back new accounts and preserves existing ones', async () => {
   const treasury = await one("SELECT * FROM users WHERE email='treasury@onyx'");
-  await run("UPDATE users SET email='original-treasury@onyx' WHERE id=?", treasury.id);
+  await run(
+    "UPDATE users SET email='original-treasury@onyx',name='Previous Treasury' WHERE id=?",
+    treasury.id,
+  );
   await assert.rejects(
     provisionDepartmentAccounts(async () => {
       throw Error('Delivery failed');
@@ -146,7 +163,12 @@ test('failed private credential delivery rolls back new accounts and preserves e
 
 test('staged provisioning keeps monitoring logins disabled until the new deployment is verified', async () => {
   for (const account of await all('SELECT id,email FROM users'))
-    await run('UPDATE users SET email=? WHERE id=?', 'previous-' + account.email, account.id);
+    await run(
+      'UPDATE users SET email=?,name=? WHERE id=?',
+      'previous-' + account.email,
+      'Previous ' + account.email,
+      account.id,
+    );
   let staged: any[] = [];
   await provisionDepartmentAccounts(
     async (items) => {

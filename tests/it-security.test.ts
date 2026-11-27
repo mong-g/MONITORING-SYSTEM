@@ -132,3 +132,68 @@ test('only IT removes departments, with active employee protection and retained 
     ),
   );
 });
+
+test('only IT changes login names; renaming preserves passwords and roles and revokes sessions', async () => {
+  const target = users[1];
+  const original = await one('SELECT * FROM users WHERE id=?', target.id);
+  const session = await login(original.email, 'q');
+  for (const user of users.slice(1))
+    await assert.rejects(
+      mutate(user, 'account.login.set', { id: target.id, login_name: 'new-admin' }),
+      (e: any) => e.status === 403,
+    );
+  await mutate(it, 'account.login.set', { id: target.id, login_name: 'Admin.Team' });
+  const changed = await one('SELECT * FROM users WHERE id=?', target.id);
+  assert.equal(changed.email, 'admin.team');
+  assert.equal(changed.password_hash, original.password_hash);
+  assert.equal(changed.role, original.role);
+  assert.equal(changed.active, original.active);
+  assert.equal(await sessionUser(session.token), null);
+  await assert.rejects(login(original.email, 'q'), /incorrect/);
+  assert.equal((await login('ADMIN.TEAM', 'q')).user.id, target.id);
+  await assert.rejects(
+    mutate(it, 'account.login.set', { id: users[2].id, login_name: 'ADMIN.TEAM' }),
+    (e: any) => e.status === 409,
+  );
+  for (const invalid of ['', 'two words', '\u0000name', 'a'.repeat(201)])
+    await assert.rejects(mutate(it, 'account.login.set', { id: target.id, login_name: invalid }));
+  assert.equal((await one('SELECT email FROM users WHERE id=?', target.id)).email, 'admin.team');
+  const selfSession = await login(it.email, 'x');
+  await mutate(it, 'account.login.set', { id: it.id, login_name: 'it.owner' });
+  assert.equal(await sessionUser(selfSession.token), null);
+  assert.equal((await login('it.owner', 'x')).user.role, 'it');
+  const log = await one(
+    "SELECT after_value FROM audit_logs WHERE action='account.login_updated' AND target_id=?",
+    it.id,
+  );
+  assert.equal(JSON.parse(log.after_value).login_name, 'it.owner');
+});
+
+test('editing an employee profile cannot overwrite its IT-managed login name', async () => {
+  const department = randomUUID();
+  await run('INSERT INTO departments VALUES(?,?,1)', department, 'Login profile test');
+  const record = {
+    code: 'LOGIN-001',
+    first_name: 'Profile',
+    last_name: 'Employee',
+    department_id: department,
+    position: 'Staff',
+    email: 'profile@it-security.test',
+    hired_on: '2026-01-01',
+  };
+  const created = await mutate(users[1], 'employee.save', record);
+  const employee = await one('SELECT * FROM employees WHERE code=?', record.code);
+  const account = await one('SELECT id FROM users WHERE employee_id=?', employee.id);
+  await mutate(it, 'account.login.set', { id: account.id, login_name: 'staff.login' });
+  await mutate(users[1], 'employee.save', {
+    ...record,
+    id: employee.id,
+    email: 'updated@it-security.test',
+  });
+  assert.equal((await one('SELECT email FROM users WHERE id=?', account.id)).email, 'staff.login');
+  assert.equal(
+    (await one('SELECT email FROM employees WHERE id=?', employee.id)).email,
+    'updated@it-security.test',
+  );
+  assert.equal((await login('staff.login', created.temporary_password)).user.id, account.id);
+});
