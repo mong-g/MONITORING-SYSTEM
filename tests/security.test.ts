@@ -19,7 +19,7 @@ async function account() {
     id,
     email,
     hashPassword(password),
-    'admin',
+    'it',
     null,
     'Security Tester',
   );

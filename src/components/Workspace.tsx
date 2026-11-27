@@ -8,6 +8,7 @@ import Watermark from './Watermark';
 import DepartmentRoster from './DepartmentRoster';
 import ScheduleEditor from './ScheduleEditor';
 import AdminLeaveEditor from './AdminLeaveEditor';
+import AccountPasswordManager from './AccountPasswordManager';
 import { companyCutoff } from '@/lib/roster';
 import {
   Activity,
@@ -84,6 +85,7 @@ const nav: Record<string, { view: string; label: string; icon: Icon }[]> = {
     { view: 'profile', label: 'My profile', icon: Users },
   ],
 };
+nav.it = [...nav.monitor, { view: 'accounts', label: 'Password management', icon: KeyRound }];
 const colors: Record<string, string> = {
   Present: 'green',
   'Currently On Duty': 'green',
@@ -234,7 +236,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
   const user = data.user,
     admin = ['admin', 'concierge'].includes(user.role),
     employee = user.role === 'employee',
-    monitor = user.role === 'monitor';
+    monitor = ['monitor', 'it'].includes(user.role),
+    it = user.role === 'it';
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const requestId = useRef(0);
@@ -542,9 +545,11 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               24 / 7 <span>OPERATIONS</span>
             </div>
           </div>
-          <button className="nav-item" onClick={() => setModal({ kind: 'password' })}>
-            <KeyRound size={18} /> Change password
-          </button>
+          {it && (
+            <button className="nav-item" onClick={() => setModal({ kind: 'password' })}>
+              <KeyRound size={18} /> Change password
+            </button>
+          )}
           <button className="nav-item" onClick={() => auth('logout')} disabled={busy}>
             <LogOut size={18} /> Sign out
           </button>
@@ -565,7 +570,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                     ? 'Administrator'
                     : employee
                       ? 'Employee'
-                      : 'View only'}
+                      : it
+                        ? 'IT security'
+                        : 'View only'}
                 <ShieldCheck size={12} />
               </small>
             </div>
@@ -679,7 +686,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               be outdated. Last sync: {time(lastSync)}.
             </div>
           )}
-          {!!user.must_change && (
+          {it && !!user.must_change && (
             <div className="first-password">
               <KeyRound />
               <div>
@@ -1298,6 +1305,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                               </button>
                               <button
                                 className="icon-button"
+                                hidden={!it}
                                 title="Reset password"
                                 aria-label={`Reset password for ${e.first_name}`}
                                 onClick={() =>
@@ -1340,7 +1348,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           {view === 'departments' && (
             <div className="department-cards">
               {data.departments
-                .filter((d: Row) => admin || d.active)
+                .filter((d: Row) => admin || it || d.active)
                 .map((d: Row) => {
                   const es = (data.employees || rows).filter(
                     (e: Row) => e.department_id === d.id && e.active,
@@ -1365,6 +1373,23 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                       <p>
                         {es.length} active employees{!d.active ? ' · Deactivated' : ''}
                       </p>
+                      {it && !!d.active && (
+                        <button
+                          className="secondary"
+                          onClick={() =>
+                            setModal({
+                              kind: 'confirm',
+                              title: 'Delete department?',
+                              description:
+                                'This removes the department from active use and preserves employee and schedule history. Move or deactivate active employees first.',
+                              action: 'department.delete',
+                              payload: { id: d.id },
+                            })
+                          }
+                        >
+                          Delete department
+                        </button>
+                      )}
                       <div className="department-people">
                         {es.slice(0, 5).map((e: Row) => (
                           <Avatar key={e.id} row={e} />
@@ -1807,6 +1832,15 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               </div>
             </section>
           )}
+          {view === 'accounts' && it && (
+            <AccountPasswordManager
+              accounts={data.accounts || []}
+              currentId={user.id}
+              busy={busy}
+              onSave={(values) => action('account.password.set', values)}
+              onOwnPassword={() => setModal({ kind: 'password' })}
+            />
+          )}
           {view === 'audit' && admin && (
             <section className="panel">
               <div className="panel-title">
@@ -2024,7 +2058,11 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             </span>
             <span>
               <ShieldCheck size={13} />
-              {monitor ? 'Read-only workspace' : 'Role-protected workspace'}
+              {it
+                ? 'IT security workspace'
+                : monitor
+                  ? 'Read-only workspace'
+                  : 'Role-protected workspace'}
               <i />
               Asia/Manila · UTC+8
             </span>
@@ -2269,7 +2307,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 </Field>
               </div>
               <p className="form-note">
-                New accounts receive a generated temporary password. Deactivation preserves
+                New accounts receive a generated password managed by IT. Deactivation preserves
                 attendance and schedules.
               </p>
               <div className="form-actions">
@@ -2309,7 +2347,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               <Field label="Status">
                 <select name="active" defaultValue={modal.row?.active === 0 ? 'false' : 'true'}>
                   <option value="true">Active</option>
-                  <option value="false">Deactivated</option>
+                  <option value="false" disabled={!it && modal.row?.active !== 0}>
+                    Deactivated
+                  </option>
                 </select>
               </Field>
               <p className="form-note">Departments with active employees cannot be deactivated.</p>
@@ -2521,7 +2561,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               </div>
             </ValidatedForm>
           )}
-          {modal.kind === 'password' && (
+          {modal.kind === 'password' && it && (
             <ValidatedForm
               className="form-body"
               onSubmit={(e) => {
@@ -2544,13 +2584,10 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   name="password"
                   autoComplete="new-password"
                   required
-                  minLength={12}
-                  maxLength={128}
+                  maxLength={256}
                 />
               </Field>
-              <p className="form-note">
-                Use at least 12 characters. Existing sessions on other devices will be revoked.
-              </p>
+              <p className="form-note">Existing sessions on other devices will be revoked.</p>
               <div className="form-actions">
                 <button type="button" className="secondary" onClick={() => setModal(null)}>
                   Cancel
@@ -2568,7 +2605,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 this response.
               </p>
               <code className="password-value">{modal.password}</code>
-              <p className="form-note">The employee must choose a new password at first sign-in.</p>
+              <p className="form-note">
+                Only IT can change this password. Share it securely with the account holder.
+              </p>
               <button className="primary" onClick={() => setModal(null)}>
                 Done
               </button>

@@ -8,7 +8,7 @@ const { mutate, snapshot } = await import('../src/lib/service.ts');
 const { login, changePassword } = await import('../src/lib/accounts.ts');
 let credentials: any[] = [];
 
-test('department provisioning creates two editors and seven monitors with unique private temporary credentials', async () => {
+test('department provisioning creates two editors, IT security and six monitors with unique private temporary credentials', async () => {
   const result = await provisionDepartmentAccounts(async (items) => {
     credentials = items;
   });
@@ -17,9 +17,9 @@ test('department provisioning creates two editors and seven monitors with unique
   const users = await all('SELECT * FROM users');
   assert.equal(users.filter((a) => a.role === 'admin').length, 1);
   assert.equal(users.filter((a) => a.role === 'concierge').length, 1);
-  assert.equal(users.filter((a) => a.role === 'monitor').length, 7);
+  assert.equal(users.filter((a) => a.role === 'monitor').length, 6);
   for (const u of users) {
-    assert.equal(u.must_change, 1);
+    assert.equal(u.must_change, u.role === 'it' ? 1 : 0);
     assert(verifyPassword(credentials.find((a) => a.email === u.email).password, u.password_hash));
     assert.equal(u.employee_id, null);
   }
@@ -41,12 +41,11 @@ test('department provisioning creates two editors and seven monitors with unique
 test('Concierge can create employees and create, edit, publish and remove schedules', async () => {
   const editor = await one("SELECT * FROM users WHERE role='concierge'");
   const secret = credentials.find((a) => a.email === editor.email).password;
+  assert.equal(editor.must_change, 0);
   await assert.rejects(
-    mutate(editor, 'department.save', { name: 'Premature' }),
-    /Set your own password/,
+    changePassword(editor.id, secret, 'x'),
+    (error: any) => error.status === 403,
   );
-  await changePassword(editor.id, secret, 'Concierge private replacement password');
-  editor.must_change = 0;
   const department = await one("SELECT id FROM departments WHERE name='IT'");
   await mutate(editor, 'employee.save', {
     code: 'IT-001',
@@ -102,11 +101,14 @@ test('Concierge can create employees and create, edit, publish and remove schedu
   );
 });
 
-test('all seven department accounts reject every data mutation even after password setup', async () => {
+test('six monitoring accounts cannot change passwords or mutate operational data', async () => {
   for (const monitor of await all("SELECT * FROM users WHERE role='monitor'")) {
     const original = credentials.find((a) => a.email === monitor.email).password;
     assert((await login(monitor.email, original)).token);
-    await changePassword(monitor.id, original, 'Private replacement for ' + monitor.name);
+    await assert.rejects(
+      changePassword(monitor.id, original, 'x'),
+      (error: any) => error.status === 403,
+    );
     monitor.must_change = 0;
     for (const action of [
       'employee.save',
@@ -154,7 +156,7 @@ test('staged provisioning keeps monitoring logins disabled until the new deploym
   );
   for (const account of staged) {
     const stored = await one('SELECT active,must_change FROM users WHERE email=?', account.email);
-    assert.equal(stored.must_change, 1);
+    assert.equal(stored.must_change, account.role === 'it' ? 1 : 0);
     assert.equal(stored.active, account.role === 'monitor' ? 0 : 1);
     if (account.role === 'monitor')
       await assert.rejects(login(account.email, account.password), /incorrect/);

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { one, run, tokenHash, verifyPassword, hashPassword, transaction } from './db.ts';
-import { AppError } from './service.ts';
+import { AppError, requireRole } from './service.ts';
 const WINDOW_MS = 15 * 60000;
 async function checkAttempts(key: string, now: number) {
   const attempt = await one('SELECT * FROM login_attempts WHERE key=?', key);
@@ -90,13 +90,14 @@ export async function changePassword(
   password: unknown,
   now = Date.now(),
 ) {
-  if (typeof password !== 'string' || password.trim().length < 12 || password.length > 128)
-    throw new AppError('Use a password between 12 and 128 characters.');
   const result = await transaction(async () => {
-    const key = tokenHash('password:' + userId),
-      attempt = await checkAttempts(key, now);
     const user = await one('SELECT * FROM users WHERE id=? AND active=1', userId);
     if (!user) throw new AppError('Please sign in to continue.', 401);
+    requireRole(user, 'it');
+    if (typeof password !== 'string' || !password.trim() || password.length > 256)
+      throw new AppError('Enter a nonblank password.');
+    const key = tokenHash('password:' + userId),
+      attempt = await checkAttempts(key, now);
     if (
       typeof currentPassword !== 'string' ||
       currentPassword.length > 256 ||
@@ -105,8 +106,6 @@ export async function changePassword(
       await failedAttempt(key, now, attempt);
       return new AppError('Current password is incorrect.');
     }
-    if (verifyPassword(password, user.password_hash))
-      throw new AppError('Choose a different password.');
     await run(
       'UPDATE users SET password_hash=?,must_change=0 WHERE id=?',
       hashPassword(password),

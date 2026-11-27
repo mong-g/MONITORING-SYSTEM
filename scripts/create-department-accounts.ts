@@ -21,8 +21,8 @@ try {
         [
           'ONYX StaffConnect — private temporary credentials',
           'Keep this file private. Never commit it, upload it, or share it as a group.',
-          'Give each department only its own login. Change each temporary password at first sign-in.',
-          'Admin and Concierge can manage the system. All other departments have read-only access to published company schedules and attendance.',
+          'Give each department only its own login. Only IT can change account passwords.',
+          'Admin and Concierge can manage the system. IT manages passwords and department removal; remaining departments have read-only access to published company schedules and attendance.',
           pendingMonitors
             ? 'Department monitoring logins remain disabled until the updated deployment is verified.'
             : 'Department monitoring logins are enabled.',

@@ -739,11 +739,11 @@ test('transaction rollback preserves database consistency', async () => {
   );
   assert.equal(await one('SELECT * FROM departments WHERE id=?', id), undefined);
 });
-test('database department deactivation protects active employees', async () => {
+test('department deactivation cannot bypass IT-only removal', async () => {
   await assert.rejects(
     async () =>
       await mutate(admin, 'department.save', { id: dep, name: 'Testing', active: false }, now),
-    /active employees/,
+    /permission/,
   );
 });
 test('explicit correction can clear mistaken timestamps while retaining original audit values', async () => {

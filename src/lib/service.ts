@@ -1,5 +1,5 @@
 import { randomUUID, randomBytes } from 'node:crypto';
-import { all, one, run, transaction, hashPassword } from './db.ts';
+import { all, one, run, transaction, hashPassword, tokenHash } from './db.ts';
 import { today, addDays, shiftBounds, attendanceState, overlaps, type Row } from './domain.ts';
 import { inputError, type InputRule } from './validation.ts';
 import { pruneForNewSchedule } from './retention.ts';
@@ -188,13 +188,13 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     };
   });
   const result: Row = {
-    access_version: 'department-monitoring-v1',
+    access_version: 'it-security-v1',
     user: {
       id: user.id,
       name: user.name,
       role: user.role,
       employee_id: user.employee_id,
-      must_change: user.must_change,
+      must_change: user.role === 'it' ? user.must_change : 0,
     },
     selected,
     today: today(now),
@@ -203,7 +203,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     departments: await all('SELECT * FROM departments ORDER BY name'),
     grace_minutes: grace,
   };
-  if (user.role === 'monitor') {
+  if (['monitor', 'it'].includes(user.role)) {
     const published = await all(
       `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.state='published' AND e.active=1 AND s.work_date BETWEEN ? AND ? ORDER BY s.starts_at`,
       addDays(selected, -7),
@@ -225,7 +225,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
       addDays(selected, -7),
     );
   }
-  if (user.role !== 'monitor') {
+  if (!['monitor', 'it'].includes(user.role)) {
     result.schedules = await all(
       `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department,EXISTS(SELECT 1 FROM attendance_records a WHERE a.schedule_id=s.id) attendance_locked FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? "AND s.employee_id=? AND s.state='published'" : ''} ORDER BY s.starts_at`,
       addDays(selected, -7),
@@ -253,6 +253,11 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
       threshold_percent: Number(settings.retention_threshold_percent || 80),
     };
   }
+  if (user.role === 'it') {
+    result.accounts = await all(
+      'SELECT id,name,email,role,active,must_change FROM users ORDER BY name,email',
+    );
+  }
   if (user.role === 'employee') {
     result.profile = await one(
       'SELECT code,first_name,last_name,email,contact,position,hired_on FROM employees WHERE id=?',
@@ -267,7 +272,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
   return result;
 }
 export async function mutate(user: Row, action: string, data: Row, now = new Date()): Promise<Row> {
-  assert(!user.must_change, 'Set your own password before continuing.', 403);
+  assert(user.role !== 'it' || !user.must_change, 'Set your own password before continuing.', 403);
   assert(
     typeof action === 'string' && data && typeof data === 'object' && !Array.isArray(data),
     'Invalid form submission.',
@@ -275,7 +280,6 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
   const employeeActions = ['attendance.in', 'attendance.out', 'leave.submit', 'profile.save'];
   const adminActions = [
     'employee.save',
-    'employee.reset',
     'department.save',
     'roster.settings.save',
     'schedule.save',
@@ -285,13 +289,17 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'leave.assign',
     'settings.save',
   ];
-  if (employeeActions.includes(action)) requireRole(user, 'employee');
+  if (['account.password.set', 'employee.reset', 'department.delete'].includes(action))
+    requireRole(user, 'it');
+  else if (employeeActions.includes(action)) requireRole(user, 'employee');
   else if (adminActions.includes(action)) requireRole(user, 'admin', 'concierge');
   else if (action === 'leave.review') requireRole(user, 'admin', 'concierge', 'employee');
   else throw new AppError('Unknown action.', 404);
   const requiredIds: Record<string, string[]> = {
     'employee.save': ['department_id'],
     'employee.reset': ['id'],
+    'account.password.set': ['id'],
+    'department.delete': ['id'],
     'roster.settings.save': ['department_id'],
     'schedule.save': ['employee_id'],
     'schedule.delete': ['id'],
@@ -391,12 +399,12 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
           id,
           `${first} ${last}`,
           active,
-          1,
+          0,
         );
         await audit(user, 'employee.created', id, null, { code, role, active });
         return {
           message:
-            'Employee created. Share the temporary password securely; first sign-in requires a new password.',
+            'Employee created. Share the generated password securely. Only IT can change passwords.',
           temporary_password: temp,
         };
       }
@@ -410,7 +418,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       return { message: 'Employee updated.' };
     }
     if (action === 'employee.reset') {
-      requireRole(user, 'admin', 'concierge');
+      requireRole(user, 'it');
       const e = await one(
         "SELECT u.id FROM users u WHERE employee_id=? AND role='employee'",
         data.id,
@@ -418,7 +426,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       assert(e, 'Employee account not found.');
       const password = randomBytes(18).toString('base64url');
       await run(
-        'UPDATE users SET password_hash=?,must_change=1 WHERE id=?',
+        'UPDATE users SET password_hash=?,must_change=0 WHERE id=?',
         hashPassword(password),
         e.id,
       );
@@ -429,6 +437,51 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         temporary_password: password,
       };
     }
+    if (action === 'account.password.set') {
+      requireRole(user, 'it');
+      assert(data.id !== user.id, 'Use Change password for your own IT password.');
+      assert(
+        typeof data.password === 'string' && !!data.password.trim() && data.password.length <= 256,
+        'Enter a nonblank password.',
+      );
+      const target = await one('SELECT id FROM users WHERE id=?', data.id);
+      assert(target, 'Account not found.', 404);
+      await run(
+        'UPDATE users SET password_hash=?,must_change=0 WHERE id=?',
+        hashPassword(data.password),
+        target.id,
+      );
+      await run('DELETE FROM sessions WHERE user_id=?', target.id);
+      const account = await one('SELECT email FROM users WHERE id=?', target.id);
+      await run(
+        'DELETE FROM login_attempts WHERE key=?',
+        tokenHash(String(account.email).trim().toLowerCase()),
+      );
+      await audit(user, 'account.password_reset', target.id, null, null, 'Password set by IT');
+      return { message: 'Password updated. Existing sessions for that account have been revoked.' };
+    }
+    if (action === 'department.delete') {
+      requireRole(user, 'it');
+      const department = await one('SELECT * FROM departments WHERE id=?', data.id);
+      assert(department, 'Department not found.', 404);
+      assert(
+        !(await one('SELECT id FROM employees WHERE department_id=? AND active=1', data.id)),
+        'Move or deactivate active employees before removing this department.',
+      );
+      await run('UPDATE departments SET active=0 WHERE id=?', data.id);
+      await audit(
+        user,
+        'department.removed',
+        data.id,
+        { active: department.active },
+        { active: 0 },
+        'Removed by IT; history retained',
+      );
+      return {
+        message:
+          'Department removed from active use. Its employee and schedule history was preserved.',
+      };
+    }
     if (action === 'department.save') {
       requireRole(user, 'admin', 'concierge');
       const name = typedText(data.name, 'department name', 'letters', 100),
@@ -436,6 +489,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         active = data.active === false || data.active === 0 ? 0 : 1;
       const old = await one('SELECT * FROM departments WHERE id=?', id);
       if (data.id) assert(old, 'Department not found.', 404);
+      if (!active && old?.active !== 0) requireRole(user, 'it');
       if (!active)
         assert(
           !(await one('SELECT id FROM employees WHERE department_id=? AND active=1', id)),

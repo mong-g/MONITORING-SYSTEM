@@ -33,6 +33,13 @@ export async function migratePostgres() {
       await client.query(await readFile(resolve('database/postgres/002_monitor_role.sql'), 'utf8'));
       await client.query('INSERT INTO schema_migrations(version) VALUES($1)', ['002_monitor_role']);
     }
+    const security = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [
+      '003_it_security',
+    ]);
+    if (!security.rowCount) {
+      await client.query(await readFile(resolve('database/postgres/003_it_security.sql'), 'utf8'));
+      await client.query('INSERT INTO schema_migrations(version) VALUES($1)', ['003_it_security']);
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

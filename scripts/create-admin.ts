@@ -2,7 +2,11 @@ import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { randomUUID } from 'node:crypto';
 import { hashPassword, one, run, closeDatabase } from '../src/lib/db.ts';
-const role = process.argv.includes('--concierge') ? 'concierge' : 'admin';
+const role = process.argv.includes('--it')
+  ? 'it'
+  : process.argv.includes('--concierge')
+    ? 'concierge'
+    : 'admin';
 if (await one('SELECT id FROM users WHERE role=? AND active=1', role))
   throw Error(
     'An active account for this role already exists. Use the administrator portal to manage accounts.',
@@ -16,7 +20,7 @@ try {
   prompt.close();
   if (!stdin.isTTY) throw Error('Use an interactive terminal for secure password entry.');
   const password = await new Promise<string>((resolve, reject) => {
-    stdout.write(role + ' password (12+ characters; hidden): ');
+    stdout.write(role + ' password (hidden): ');
     stdin.setRawMode(true);
     stdin.resume();
     let value = '';
@@ -39,12 +43,12 @@ try {
           return;
         }
         if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1);
-        else if (ch >= ' ' && value.length < 128) value += ch;
+        else if (ch >= ' ' && value.length < 256) value += ch;
       }
     }
     stdin.on('data', onData);
   });
-  if (password.length < 12) throw Error('Password must have at least 12 characters.');
+  if (!password.trim()) throw Error('Password cannot be blank.');
   await run(
     'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
     randomUUID(),

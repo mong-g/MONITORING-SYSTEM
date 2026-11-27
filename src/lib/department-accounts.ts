@@ -5,7 +5,7 @@ import { initializeDefaults } from './bootstrap.ts';
 export const DEPARTMENT_ACCOUNTS = [
   { email: 'admin@onyx', name: 'Elijah Ortega', role: 'admin' },
   { email: 'concierge@onyx', name: 'CONCIERGE', role: 'concierge' },
-  { email: 'it@onyx', name: 'IT', role: 'monitor' },
+  { email: 'it@onyx', name: 'IT', role: 'it' },
   { email: 'bar@onyx', name: 'BAR', role: 'monitor' },
   { email: 'housekeeping@onyx', name: 'HOUSEKEEPING', role: 'monitor' },
   { email: 'maintenance@onyx', name: 'MAINTENANCE', role: 'monitor' },
@@ -44,7 +44,7 @@ export async function provisionDepartmentAccounts(
       }
       const password = randomBytes(24).toString('base64url');
       await run(
-        'INSERT INTO users(id,email,password_hash,role,employee_id,name,active,must_change) VALUES(?,?,?,?,?,?,?,1)',
+        'INSERT INTO users(id,email,password_hash,role,employee_id,name,active,must_change) VALUES(?,?,?,?,?,?,?,?)',
         randomUUID(),
         account.email,
         hashPassword(password),
@@ -52,6 +52,7 @@ export async function provisionDepartmentAccounts(
         null,
         account.name,
         options.pendingMonitors && account.role === 'monitor' ? 0 : 1,
+        account.role === 'it' ? 1 : 0,
       );
       credentials.push({ ...account, password });
     }
