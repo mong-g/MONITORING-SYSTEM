@@ -14,7 +14,6 @@ import Modal from './Modal';
 import { companyCutoff } from '@/lib/roster';
 import {
   Activity,
-  ArrowUpRight,
   CalendarDays,
   Check,
   CheckCheck,
@@ -47,16 +46,13 @@ import {
   CircleCheck,
   CircleAlert,
   Radio,
-  CalendarCheck2,
 } from 'lucide-react';
 import { addDays, today, type Row } from '@/lib/domain';
 type Icon = typeof Users;
 const nav: Record<string, { view: string; label: string; icon: Icon }[]> = {
   monitor: [
     { view: 'dashboard', label: 'Overview', icon: LayoutDashboard },
-    { view: 'availability', label: 'Employee availability', icon: Users },
     { view: 'schedules', label: 'Department schedules', icon: CalendarDays },
-    { view: 'attendance', label: 'Daily attendance', icon: CalendarCheck2 },
     { view: 'departments', label: 'Department directory', icon: Building2 },
   ],
   admin: [
@@ -64,7 +60,6 @@ const nav: Record<string, { view: string; label: string; icon: Icon }[]> = {
     { view: 'employees', label: 'Employees', icon: Users },
     { view: 'departments', label: 'Departments', icon: Building2 },
     { view: 'schedules', label: 'Employee scheduling', icon: CalendarDays },
-    { view: 'attendance', label: 'Attendance monitoring', icon: FileClock },
     { view: 'leave', label: 'Leave management', icon: DoorOpen },
     { view: 'audit', label: 'Audit trail', icon: ShieldCheck },
     { view: 'settings', label: 'System settings', icon: Settings2 },
@@ -74,7 +69,6 @@ const nav: Record<string, { view: string; label: string; icon: Icon }[]> = {
     { view: 'employees', label: 'Employees', icon: Users },
     { view: 'departments', label: 'Departments', icon: Building2 },
     { view: 'schedules', label: 'Employee scheduling', icon: CalendarDays },
-    { view: 'attendance', label: 'Attendance monitoring', icon: FileClock },
     { view: 'leave', label: 'Leave management', icon: DoorOpen },
     { view: 'audit', label: 'Audit trail', icon: ShieldCheck },
     { view: 'settings', label: 'System settings', icon: Settings2 },
@@ -390,7 +384,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
     },
   ];
   const title =
-    view === 'dashboard'
+    view === 'dashboard' || (!employee && ['availability', 'attendance'].includes(view))
       ? employee
         ? 'My workday'
         : 'Employee availability'
@@ -479,7 +473,14 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           {nav[user.role].map((n) => (
             <Link
               key={n.view}
-              className={view === n.view ? 'nav-item active' : 'nav-item'}
+              className={
+                view === n.view ||
+                (!employee &&
+                  n.view === 'dashboard' &&
+                  ['availability', 'attendance'].includes(view))
+                  ? 'nav-item active'
+                  : 'nav-item'
+              }
               href={`/${user.role}/${n.view}`}
               onClick={() => setMobile(false)}
             >
@@ -508,11 +509,6 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               24 / 7 <span>OPERATIONS</span>
             </div>
           </div>
-          {it && (
-            <button className="nav-item" onClick={() => setModal({ kind: 'password' })}>
-              <KeyRound size={18} /> Change password
-            </button>
-          )}
           <button className="nav-item" onClick={() => auth('logout')} disabled={busy}>
             <LogOut size={18} /> Sign out
           </button>
@@ -598,7 +594,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 <span />
                 {connected ? 'Updates every 15s' : 'Reconnecting'}
               </span>
-              {admin && ['dashboard', 'employees', 'schedules', 'departments'].includes(view) && (
+              {admin && ['employees', 'schedules', 'departments'].includes(view) && (
                 <button
                   className="primary"
                   onClick={() =>
@@ -1167,9 +1163,6 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                         </div>
                       ))}
                   </div>
-                  <Link className="panel-link" href="/employee/schedules">
-                    View my schedule
-                  </Link>
                 </section>
                 <section className="panel">
                   <div className="panel-title">
@@ -1184,13 +1177,6 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                       </div>
                     ))}
                   </div>
-                  <button
-                    className="secondary margin-button"
-                    onClick={() => setModal({ kind: 'leave' })}
-                  >
-                    <Plus size={16} />
-                    Request leave
-                  </button>
                 </section>
               </div>
             </>
@@ -1298,14 +1284,6 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               <Users />
               <h3>Add your first employee</h3>
               <p>Enter employee names and details manually, then assign their department.</p>
-              <button
-                className="primary margin-button"
-                onClick={() => setModal({ kind: 'employee' })}
-                style={{ marginTop: 20 }}
-              >
-                <Plus size={17} />
-                Add employee
-              </button>
             </section>
           )}
           {view === 'departments' && (
@@ -1359,18 +1337,6 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                         ))}
                         {!es.length && <small>No employees assigned yet.</small>}
                       </div>
-                      {admin && !!d.active && (
-                        <button
-                          className="secondary"
-                          aria-label={`Add employee to ${d.name}`}
-                          onClick={() =>
-                            setModal({ kind: 'employee', row: { department_id: d.id } })
-                          }
-                        >
-                          <Plus size={16} />
-                          Add employee
-                        </button>
-                      )}
                       <div className="department-card-footer">
                         <span className="text-green">
                           {
@@ -1469,9 +1435,6 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   start={selected}
                   onStartChange={setSelected}
                   busy={busy}
-                  onAddEmployee={(departmentId) =>
-                    setModal({ kind: 'employee', row: { department_id: departmentId } })
-                  }
                   onSaveSettings={(values) => action('roster.settings.save', values)}
                   onRemove={removeSchedule}
                   onLeave={(row) => setModal({ kind: 'adminLeave', row })}

@@ -35,7 +35,6 @@ type Props = {
   onEdit: (row: Row) => void;
   onRemove: (row: Row) => void;
   onLeave: (row: Row) => void;
-  onAddEmployee: (departmentId: string) => void;
   onSaveSettings: (values: Row) => Promise<boolean | undefined>;
   busy: boolean;
 };
@@ -48,7 +47,6 @@ export default function DepartmentRoster({
   onEdit,
   onRemove,
   onLeave,
-  onAddEmployee,
   onSaveSettings,
   busy,
 }: Props) {
@@ -284,16 +282,6 @@ export default function DepartmentRoster({
             </button>
           )}
         </div>
-        {!readOnly && (
-          <button
-            className="subtle-button"
-            disabled={!department?.active}
-            onClick={() => onAddEmployee(departmentId)}
-          >
-            <Plus size={16} />
-            Add employee to department
-          </button>
-        )}
       </div>
       <div
         className="roster-scroll"
@@ -448,15 +436,6 @@ export default function DepartmentRoster({
                                     <div className="roster-assignment-action-group" key={s.id}>
                                       <button
                                         disabled={loading || busy}
-                                        aria-label={`Open editor for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}`}
-                                        title={`Edit ${rosterLabel(s)}`}
-                                        onClick={() => onEdit(s)}
-                                      >
-                                        <Pencil size={12} />
-                                        Edit
-                                      </button>
-                                      <button
-                                        disabled={loading || busy}
                                         aria-label={`Delete schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}`}
                                         title={`Delete ${rosterLabel(s)}`}
                                         onClick={() => onRemove(s)}
@@ -518,7 +497,9 @@ export default function DepartmentRoster({
               <p>
                 {search
                   ? 'Try a different search.'
-                  : 'Add employee names manually to begin building this department’s schedule.'}
+                  : readOnly
+                    ? 'No employees have been added to this department yet.'
+                    : 'Add employee names in Employees to begin building this department’s schedule.'}
               </p>
             </div>
           )}
