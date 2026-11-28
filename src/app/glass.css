@@ -2,22 +2,23 @@
 @media screen {
   :root {
     --bg: #0b0d10;
-    --panel: rgba(27, 29, 32, 0.78);
-    --panel2: rgba(38, 40, 43, 0.7);
-    --line: rgba(235, 231, 220, 0.09);
+    --panel: rgba(27, 29, 32, 0.62);
+    --panel2: rgba(38, 40, 43, 0.58);
+    --line: rgba(235, 231, 220, 0.13);
     --gold: #dfba72;
     --gold-light: #f0d69f;
     --text: #f3f1eb;
     --muted: #a4a6ae;
-    --glass-shadow: 0 12px 34px #00000024, inset 0 1px 0 #ffffff05;
+    --glass-shadow:
+      0 14px 40px #00000030, 0 0 26px #dfba7208, inset 0 1px 0 #ffffff1c, inset 0 -1px 0 #ffffff04;
     font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
   }
 
   body {
     background:
-      radial-gradient(ellipse at 20% 0%, #ad82451c, transparent 46%),
-      radial-gradient(ellipse at 96% 38%, #647a8d13, transparent 45%),
-      radial-gradient(ellipse at 50% 100%, #8c714315, transparent 60%), var(--bg);
+      radial-gradient(ellipse at 20% 0%, #ad824532, transparent 48%),
+      radial-gradient(ellipse at 96% 38%, #647a8d26, transparent 48%),
+      radial-gradient(ellipse at 50% 100%, #8c714326, transparent 60%), var(--bg);
     background-attachment: fixed;
     -webkit-font-smoothing: antialiased;
   }
@@ -52,10 +53,10 @@
   .first-password,
   .login-form {
     border: 1px solid var(--line);
-    background: linear-gradient(135deg, #ffffff04, #ffffff00 60%), var(--panel);
+    background: linear-gradient(135deg, #ffffff0c, #ffffff00 60%), var(--panel);
     box-shadow: var(--glass-shadow);
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(24px) saturate(130%);
+    backdrop-filter: blur(24px) saturate(130%);
   }
 
   .sidebar {
@@ -63,7 +64,7 @@
     width: 234px;
     padding: 26px 14px 0;
     border-radius: 22px;
-    background: linear-gradient(165deg, #252522aa, #14171bd9 65%);
+    background: linear-gradient(165deg, #36352b70, #14171bb8 65%);
     overflow-y: auto;
     scrollbar-width: thin;
   }
@@ -107,10 +108,10 @@
   .nav-item.active {
     background: linear-gradient(115deg, #dfba7228, #dfba720e);
     color: #f0d7a4;
-    border-color: #dfba7225;
+    border-color: #dfba7240;
     box-shadow:
-      inset 0 1px 0 #f1d9a80a,
-      0 4px 16px #0000000d;
+      inset 0 1px 0 #f1d9a81c,
+      0 0 20px #dfba7212;
   }
   .nav-item.active::before {
     display: none;
@@ -158,7 +159,7 @@
     height: 64px;
     padding: 0 24px;
     border-radius: 16px;
-    background: linear-gradient(100deg, #ffffff05, #dfba7205), #17191dc9;
+    background: linear-gradient(100deg, #ffffff0c, #dfba7208), #17191d9e;
   }
   .breadcrumb {
     font-size: 12px;
@@ -224,8 +225,8 @@
     border-radius: 18px;
     padding: 24px;
     margin-bottom: 18px;
-    background: linear-gradient(110deg, #b38a4519, #ffffff02 74%), #1b1d20a6;
-    border-color: #e1ba6f22;
+    background: linear-gradient(110deg, #b38a4524, #ffffff04 74%), #1b1d2096;
+    border-color: #e1ba6f38;
   }
   .banner-icon {
     border-radius: 14px;
@@ -264,7 +265,7 @@
   .metric {
     border-radius: 16px;
     padding: 19px 18px 16px;
-    background: linear-gradient(145deg, #ffffff04, #dfba7203), #2021249e;
+    background: linear-gradient(145deg, #ffffff0b, #dfba7205), #20212482;
     transition:
       border-color 0.18s,
       box-shadow 0.18s,
@@ -272,11 +273,12 @@
   }
   .metric:hover,
   .metric.selected {
-    border-color: #dfba7259;
-    background: linear-gradient(135deg, #dfba7212, #ffffff03), #242522b8;
+    border-color: #dfba7280;
+    background: linear-gradient(135deg, #dfba7220, #ffffff07), #242522a6;
     box-shadow:
       0 8px 28px #00000026,
-      inset 0 1px 0 #dfba7214;
+      0 0 28px #dfba7218,
+      inset 0 1px 0 #f6d99b38;
   }
   .metric-top {
     gap: 10px;
@@ -327,7 +329,7 @@
 
   .panel {
     border-radius: 18px;
-    background: linear-gradient(145deg, #ffffff03, #ffffff00 65%), #1b1d21bd;
+    background: linear-gradient(145deg, #ffffff09, #ffffff00 65%), #1b1d219c;
   }
   .panel-title {
     padding: 23px 23px 19px;
@@ -393,7 +395,9 @@
   select:focus,
   textarea:focus {
     border-color: #dfba726b;
-    box-shadow: 0 0 0 3px #dfba720d;
+    box-shadow:
+      0 0 0 3px #dfba721a,
+      0 0 18px #dfba7210;
   }
   input::placeholder,
   textarea::placeholder {
@@ -408,13 +412,17 @@
     background: linear-gradient(115deg, #e1bc78, #d6aa60);
     border-color: #e2c48855;
     box-shadow:
-      inset 0 1px 0 #fff5d63d,
-      0 4px 14px #b4873820;
+      inset 0 1px 0 #fff5d666,
+      0 5px 22px #b4873838,
+      0 0 20px #dfba7218;
     color: #231b0e;
   }
   .primary:hover {
     background: linear-gradient(115deg, #efcf94, #e0b66c);
     border-color: #f1dba078;
+    box-shadow:
+      inset 0 1px 0 #fff5d680,
+      0 0 28px #dfba7240;
   }
   .secondary {
     border-radius: 10px;
@@ -656,11 +664,12 @@
 
   .modal {
     border-radius: 21px;
-    border: 1px solid #ffffff1c;
-    background: linear-gradient(140deg, #ffffff05, #ffffff01 55%), #191c21f5;
+    border: 1px solid #ffffff29;
+    background: linear-gradient(140deg, #ffffff0c, #ffffff02 55%), #191c21eb;
     box-shadow:
       0 36px 120px #00000080,
-      inset 0 1px 0 #ffffff06;
+      0 0 45px #dfba720e,
+      inset 0 1px 0 #ffffff21;
     -webkit-backdrop-filter: blur(32px);
     backdrop-filter: blur(32px);
   }
@@ -696,7 +705,9 @@
 
   .login-page {
     min-height: 100svh;
-    background: radial-gradient(ellipse at 10% 60%, #42402a55, transparent 70%), #16191a;
+    background:
+      radial-gradient(ellipse at 10% 60%, #42402a66, transparent 70%),
+      radial-gradient(ellipse at 82% 40%, #b78a3420, transparent 48%), #14181a;
   }
   .login-story {
     border: 0;
@@ -744,7 +755,12 @@
     border-radius: 24px;
     padding: 36px;
     gap: 22px;
-    background: linear-gradient(145deg, #ffffff05, #ffffff01), #1a1e23a6;
+    background: linear-gradient(145deg, #ffffff0e, #ffffff02), #1a1e238c;
+    border-color: #dfba7238;
+    box-shadow:
+      0 24px 65px #00000036,
+      0 0 60px #dfba7215,
+      inset 0 1px 0 #ffffff26;
   }
   .login-form h2 {
     font-size: 27px;
