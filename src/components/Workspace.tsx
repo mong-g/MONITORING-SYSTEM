@@ -39,7 +39,6 @@ import {
   Building2,
   Sun,
   Moon,
-  CircleHelp,
   KeyRound,
   Pencil,
   Ban,
@@ -375,13 +374,6 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
       color: 'purple',
       filter: 'On Leave',
     },
-    {
-      label: 'Unconfirmed',
-      count: rows.filter((r) => r.status === 'Unconfirmed').length,
-      icon: CircleHelp,
-      color: 'orange',
-      filter: 'Unconfirmed',
-    },
   ];
   const title =
     view === 'dashboard' || (!employee && ['availability', 'attendance'].includes(view))
@@ -594,26 +586,17 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 <span />
                 {connected ? 'Updates every 15s' : 'Reconnecting'}
               </span>
-              {admin && ['employees', 'schedules', 'departments'].includes(view) && (
+              {admin && ['employees', 'departments'].includes(view) && (
                 <button
                   className="primary"
                   onClick={() =>
                     setModal({
-                      kind:
-                        view === 'employees'
-                          ? 'employee'
-                          : view === 'departments'
-                            ? 'department'
-                            : 'schedule',
+                      kind: view === 'employees' ? 'employee' : 'department',
                     })
                   }
                 >
                   <Plus size={17} />
-                  {view === 'employees'
-                    ? 'Add employee'
-                    : view === 'departments'
-                      ? 'Add department'
-                      : 'Create schedule'}
+                  {view === 'employees' ? 'Add employee' : 'Add department'}
                 </button>
               )}
               {employee && view === 'leave' && (
@@ -678,7 +661,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   </h2>
                   <p>
                     {current
-                      ? 'Presence tells you who reported. Availability tells you who is still on duty.'
+                      ? 'Approved shifts count as present automatically. Admin and Concierge can record exceptions.'
                       : 'Current availability is hidden for past and future dates.'}
                   </p>
                 </div>
@@ -711,16 +694,14 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                     </div>
                     <div className="metric-note">
                       {m.filter === 'duty'
-                        ? 'Active shift · timed in'
+                        ? 'Active approved shift'
                         : m.filter === 'Present'
-                          ? 'Recorded or verified'
+                          ? 'Approved shift or recorded attendance'
                           : m.filter === 'Scheduled'
                             ? 'Published work assignments'
                             : m.filter === 'On Leave'
                               ? 'Approved requests only'
-                              : m.filter === 'Unconfirmed'
-                                ? 'Awaiting attendance'
-                                : 'Across all departments'}
+                              : 'Across all departments'}
                     </div>
                   </button>
                 ))}
@@ -959,7 +940,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                                 {r.attendance?.time_in
                                   ? `In ${time(r.attendance.time_in)}${r.attendance.time_out ? ' · Out ' + time(r.attendance.time_out) : ''}`
                                   : r.status === 'Present'
-                                    ? 'Administrator verified'
+                                    ? r.presence_source === 'schedule'
+                                      ? 'Automatic · approved schedule'
+                                      : 'Administrator verified'
                                     : r.status === 'Unconfirmed'
                                       ? 'Awaiting confirmation'
                                       : r.punctuality || ''}
@@ -1074,12 +1057,13 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   </section>
                   <section className="duty-note">
                     <ShieldCheck size={22} />
-                    <h3>Presence ≠ availability</h3>
+                    <h3>Automatic shift attendance</h3>
                     <p>
-                      “Present” confirms attendance. “On duty now” requires a Time In, no Time Out,
-                      and an active shift.
+                      Approved shifts count as present once they start and on duty during shift
+                      hours. Absence, approved leave, days off, and Time Out override automatic
+                      duty.
                     </p>
-                    <span>SELF-REPORTED OR ADMIN VERIFIED</span>
+                    <span>SCHEDULE BASED · ADMIN CAN CORRECT</span>
                   </section>
                 </aside>
               </div>
@@ -1437,6 +1421,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   busy={busy}
                   onSaveSettings={(values) => action('roster.settings.save', values)}
                   onRemove={removeSchedule}
+                  onAbsent={(row) => setModal({ kind: 'adjust', row, confirmation: 'absent' })}
                   onLeave={(row) => setModal({ kind: 'adminLeave', row })}
                   onEdit={(row) =>
                     setModal({
@@ -1739,7 +1724,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                             ? 'Administrator verified'
                             : s.attendance?.time_in
                               ? 'Self-reported'
-                              : '—'}
+                              : s.presence_source === 'schedule'
+                                ? 'Automatic · approved schedule'
+                                : '—'}
                         </td>
                       </tr>
                     ))}
@@ -1863,8 +1850,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   <div>
                     <strong>Explicit absence confirmation</strong>
                     <p>
-                      Shifts without attendance remain Unconfirmed until an administrator verifies
-                      an absence.
+                      Approved shifts count as present automatically after they start. Admin and
+                      Concierge must record absences to override automatic presence.
                     </p>
                   </div>
                 </div>
@@ -2090,7 +2077,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                           ? 'Administrator verified'
                           : s.attendance?.time_in
                             ? 'Self-reported'
-                            : 'Unconfirmed'}
+                            : s.presence_source === 'schedule'
+                              ? 'Automatic · approved schedule'
+                              : 'Unconfirmed'}
                       </strong>
                     </div>
                     <div>
@@ -2447,7 +2436,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 </p>
               </div>
               <Field label="Attendance decision">
-                <select name="confirmation">
+                <select name="confirmation" defaultValue={modal.confirmation || 'present'}>
                   <option value="present">Confirm present / correct timestamps</option>
                   <option value="absent">Confirm absent</option>
                   <option value="verify">Verify existing Time In</option>
@@ -2477,8 +2466,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 <textarea name="reason" rows={3} maxLength={1000} required />
               </Field>
               <p className="form-note">
-                Confirming present without Time In does not establish current duty. Every correction
-                is retained in the audit trail.
+                Approved shifts establish automatic duty during shift hours. Confirming absence
+                overrides this. Every correction is retained in the audit trail.
               </p>
               <div className="form-actions">
                 <button type="button" className="secondary" onClick={() => setModal(null)}>

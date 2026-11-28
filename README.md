@@ -30,6 +30,7 @@ The application code is prepared for PostgreSQL. Creating the Neon resource alon
    ```
 
    Keep the full URL exactly as supplied by Neon, including its URL-encoded password. The driver verifies cloud TLS certificates and hostnames. The local HTTP origin and `COOKIE_SECURE=false` are for testing on this computer only. Restart the local server after changing database environment variables.
+
 4. **Create the Neon schema from PowerShell in this project:**
 
    ```powershell
@@ -38,6 +39,7 @@ The application code is prepared for PostgreSQL. Creating the Neon resource alon
    ```
 
    This is a versioned migration and can be run again. Do not apply `database/migrations/001_postgresql_reference.sql`: that file describes an older, separate Supabase design. The runnable Neon schema is `database/postgres/001_staffconnect.sql`. Migrations run explicitly from your terminal, not automatically during a Vercel build or an incoming request.
+
 5. **Transfer your existing SQLite records:**
 
    ```powershell
@@ -48,6 +50,7 @@ The application code is prepared for PostgreSQL. Creating the Neon resource alon
    Import takes a consistent SQLite backup under `.local/backups`, opens the backup read-only, transfers departments, employees, accounts/password hashes, schedules, attendance, leave, roster settings and audit records, then verifies all persistent records before committing. It refuses a nonempty destination and rolls back on a mismatch. The source stays unchanged. Sessions and login attempts are not transferred; users sign in afresh. Automatic cleanup is disabled after import.
 
    **For a genuinely new system with no existing records**, use `npm run db:initialize`, `npm run create-admin`, `npm run create-concierge`, and `npm run create-it` instead of importing. Those commands create empty default departments and privately prompted accounts, without fictional employees or public default passwords. Do not run `npm run seed` against Neon.
+
 6. **Test locally against Neon:**
 
    ```powershell
@@ -57,16 +60,18 @@ The application code is prepared for PostgreSQL. Creating the Neon resource alon
    ```
 
    Automated tests use isolated test databases; they do not use your application's `DATABASE_URL`. Confirm the real imported employee count, old and new cutoff periods, a known historical schedule, attendance, administrator access, Concierge editing access and department monitoring restrictions, and password changes. Stop the old local server before starting another one on port 3000. Keep SQLite backup files protected and separate from the deployment.
+
 7. **Create/import the Vercel application project from a private source repository.** Use the Next.js preset, Node.js **24.x**, and build command `npm run build`. The repository includes `vercel.json` selecting Singapore (`sin1`). Connect the Neon resource to the correct project under Storage; check that the pooled URL is named `DATABASE_URL`. See [Vercel integration variables](https://vercel.com/docs/marketplace-storage) and [function regions](https://vercel.com/docs/regions).
 8. **Configure Vercel Production environment variables:**
 
-   | Variable | Value |
-   | --- | --- |
-   | `DATABASE_URL` | Production Neon pooled URL, server-only |
-   | `COOKIE_SECURE` | `true` |
-   | `APP_ORIGIN` | Exact final URL, e.g. `https://your-project.vercel.app`, with no trailing slash |
+   | Variable        | Value                                                                           |
+   | --------------- | ------------------------------------------------------------------------------- |
+   | `DATABASE_URL`  | Production Neon pooled URL, server-only                                         |
+   | `COOKIE_SECURE` | `true`                                                                          |
+   | `APP_ORIGIN`    | Exact final URL, e.g. `https://your-project.vercel.app`, with no trailing slash |
 
    Set the Preview environment to its own Neon test branch and exact preview origin. Never use `NEXT_PUBLIC_DATABASE_URL`. Do not upload `.env.local`, `.local`, backups, or test-cluster files; `.gitignore` and `.vercelignore` exclude them. Redeploy after updating environment variables. [Vercel environment-variable guide](https://vercel.com/docs/environment-variables)
+
 9. **Verify the hosted application before staff use.** Check login, role restrictions, saving/editing a schedule, both cutoff periods, overnight attendance and historical records. Refresh an open concierge dashboard to verify updates; the app uses short authenticated requests every 15 seconds while visible, rather than an indefinite streaming function. Arrange independent backups and test restoration. Company operations need a Vercel plan appropriate for commercial use; [Hobby is restricted to personal/non-commercial use](https://vercel.com/docs/plans/hobby).
 10. **Enable oldest-schedule cleanup after verifying the migration and backups.** In Admin → System settings, check **Enable automatic oldest-schedule cleanup at 80% storage usage**, leave **Minimum history to keep** at **3 calendar months**, and Save settings. This is a permanent deletion policy, not automatic archiving.
 
@@ -103,18 +108,18 @@ Open [StaffConnect](http://127.0.0.1:3000). The local sample administrator uses 
 
 ## Attendance and duty rules
 
-| Concept                   | Meaning                                                                                |
-| ------------------------- | -------------------------------------------------------------------------------------- |
-| Scheduled                 | A published work assignment; does not establish attendance.                            |
-| Present                   | Time In exists or an administrator confirmed presence. Remains Present after Time Out. |
-| Currently On Duty         | Time In exists, Time Out does not, and current time is within the duty interval.       |
-| Off Duty                  | A recorded Time Out ends availability, while attendance remains Present.               |
-| Absent                    | Explicit administrator confirmation, never inferred from a shift starting.             |
-| Unconfirmed               | A started shift without attendance or verification.                                    |
-| On Leave                  | Approved leave overlaps the duty period; pending leave has no effect.                  |
-| Shift Ended · Unconfirmed | Shift ended without Time Out; never counted as currently on duty.                      |
+| Concept                   | Meaning                                                                                                                                                  |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scheduled                 | A published work assignment, approved by Admin or Concierge.                                                                                             |
+| Present                   | An approved shift has started, Time In exists, or an administrator confirmed presence. Remains Present after the shift unless marked absent or on leave. |
+| Currently On Duty         | The approved shift is active and no absence, leave, day off, or recorded Time Out overrides it. Actual Time In is optional.                              |
+| Off Duty                  | A recorded Time Out or the end of an automatic shift ends availability.                                                                                  |
+| Absent                    | Explicit administrator confirmation, never inferred from a shift starting.                                                                               |
+| Unconfirmed               | No approved shift or attendance evidence establishes presence; drafts never count.                                                                       |
+| On Leave                  | Approved leave overlaps the duty period; pending leave has no effect.                                                                                    |
+| Shift Ended · Unconfirmed | Shift ended without Time Out; never counted as currently on duty.                                                                                        |
 
-Previous-day overnight shifts participate in today's availability. Historical dates show attendance and shift details with “Historical record” in place of current availability. Leave/attendance conflicts are flagged for review. Self-reported attendance does not prove physical location. An administrator confirming presence without Time In also does not establish current duty.
+Previous-day overnight shifts participate in today's availability. Historical dates show attendance and shift details with “Historical record” in place of current availability. Automatic presence is labelled “Automatic · approved schedule”; it does not create Time In/Time Out timestamps or imply verified arrival. Leave/attendance conflicts are flagged only when actual attendance evidence exists. Confirmed absence overrides automatic presence and persists in history with the original scheduled hours and an audit record. Admin and Concierge can correct an absence back to present. Department monitors and IT cannot change attendance.
 
 ## Architecture and storage
 
@@ -152,10 +157,10 @@ Dates run across the top, with the work date and weekday on separate lines. Clic
 
 OFF prevents a new shift from starting on that work date, while allowing the previous date's overnight shift to finish. Working shifts still cannot overlap. Assignments with recorded attendance open as read-only shift details; use attendance corrections to preserve their original schedule history. Draft assignments are visible only to Admin and Concierge. Approved-leave conflicts are flagged, and changes use the same audit and synchronization workflows as the other schedule views.
 
-1. Sign in as the administrator. Open Departments and select **Add employee** on the relevant department, or open Employees and select **Add employee**. Enter each employee's details and choose their department. Share generated temporary passwords securely. You can manage departments through the interface.
+1. Sign in as Admin or Concierge. Open Employees and select **Add employee**. Enter each employee's details and choose their department. Share generated temporary passwords securely. You can manage departments through the interface.
 2. Create individual work schedules using a shift template or custom times. A shift ending at or before its start finishes the following day. Drafts remain administrator-only. Publish once reviewed.
-3. Employees use their dashboard to record Time In and Time Out. Time In opens 30 minutes before a shift and closes when it ends. Time Out remains available for an open previous shift.
-4. Select an employee in the attendance dashboard to verify/correct attendance or confirm an absence. A reason is required. Shifts with attendance cannot be edited or cancelled; correct attendance through the audit-preserving workflow.
+3. Approved work shifts automatically count as Present once they start and Currently On Duty during their scheduled hours, unless an exception overrides them. Employee Time In/Time Out is optional and records actual timestamps; Time In opens 30 minutes before a shift and closes when it ends.
+4. To record absence, open Employee scheduling, select the department and cutoff, then click **Mark absent** under the person's shift. Enter a reason and select **Save attendance correction**. The roster displays ABSENT and Overview excludes that shift from automatic presence and duty. To reverse a mistake, click the absent shift and choose **Confirm present / correct timestamps**. You can also open an employee's row in Overview and choose **Verify or correct attendance**. If mistaken Time In timestamps already exist, explicitly choose to clear them when recording absence; the audit preserves their original values. Recorded attendance locks schedule edits/deletion.
 5. Review pending leave in Leave Management. Decisions appear in the employee portal and approved leave affects the concierge view within the synchronization interval.
 6. Use the concierge portal to answer presence and current-duty questions. Check the selected date and live connection before relying on the displayed status.
 

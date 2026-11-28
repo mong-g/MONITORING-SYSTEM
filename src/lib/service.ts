@@ -129,6 +129,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     ends_at: s.ends_at,
     type: s.type,
     break_minutes: s.break_minutes,
+    attendance_confirmation: s.attendance_confirmation || null,
   });
   const rows = employees.map((e) => {
     const candidates = candidatesAll.filter(
@@ -205,7 +206,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
   };
   if (['monitor', 'it'].includes(user.role)) {
     const published = await all(
-      `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.state='published' AND e.active=1 AND s.work_date BETWEEN ? AND ? ORDER BY s.starts_at`,
+      `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department,(SELECT a.confirmation FROM attendance_records a WHERE a.schedule_id=s.id) attendance_confirmation FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.state='published' AND e.active=1 AND s.work_date BETWEEN ? AND ? ORDER BY s.starts_at`,
       addDays(selected, -7),
       addDays(selected, 35),
     );
@@ -227,7 +228,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
   }
   if (!['monitor', 'it'].includes(user.role)) {
     result.schedules = await all(
-      `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department,EXISTS(SELECT 1 FROM attendance_records a WHERE a.schedule_id=s.id) attendance_locked FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? "AND s.employee_id=? AND s.state='published'" : ''} ORDER BY s.starts_at`,
+      `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department,EXISTS(SELECT 1 FROM attendance_records a WHERE a.schedule_id=s.id) attendance_locked,(SELECT a.confirmation FROM attendance_records a WHERE a.schedule_id=s.id) attendance_confirmation FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? "AND s.employee_id=? AND s.state='published'" : ''} ORDER BY s.starts_at`,
       addDays(selected, -7),
       addDays(selected, 35),
       ...(user.role === 'employee' ? [user.employee_id] : []),

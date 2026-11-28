@@ -38,11 +38,15 @@ export function attendanceState(
   now = new Date(),
   grace = 5,
 ) {
+  const approved = schedule?.state === 'published';
+  const started = !!schedule && now.getTime() >= Date.parse(schedule.starts_at);
+  const ended = !!schedule && now.getTime() >= Date.parse(schedule.ends_at);
   let status = 'No Schedule';
   if (leave) status = 'On Leave';
   else if (schedule?.type === 'day_off') status = 'Day Off';
   else if (record?.confirmation === 'absent') status = 'Absent';
   else if (record?.time_in || record?.confirmation === 'present') status = 'Present';
+  else if (approved && started) status = 'Present';
   else if (schedule)
     status = now.getTime() < Date.parse(schedule.starts_at) ? 'Upcoming Shift' : 'Unconfirmed';
   const conflict = !!(leave && (record?.time_in || record?.confirmation === 'present'));
@@ -54,9 +58,13 @@ export function attendanceState(
   else if (record?.confirmation === 'absent') availability = 'Unavailable';
   else if (schedule && now.getTime() < Date.parse(schedule.starts_at))
     availability = 'Not Yet On Duty';
-  else if (schedule && now.getTime() >= Date.parse(schedule.ends_at))
-    availability = record?.time_in ? 'Shift Ended · Unconfirmed' : 'Attendance Unconfirmed';
-  else if (schedule && record?.time_in) availability = 'Currently On Duty';
+  else if (ended)
+    availability = record?.time_in
+      ? 'Shift Ended · Unconfirmed'
+      : approved
+        ? 'Off Duty'
+        : 'Attendance Unconfirmed';
+  else if (schedule && (record?.time_in || approved)) availability = 'Currently On Duty';
   else if (schedule) availability = 'Attendance Unconfirmed';
   let punctuality = '';
   if (record?.time_in && schedule)
@@ -71,6 +79,10 @@ export function attendanceState(
     availability,
     punctuality,
     conflict,
+    presence_source:
+      status === 'Present' && !record?.time_in && record?.confirmation !== 'present'
+        ? 'schedule'
+        : null,
     completed: !!record?.time_out || !!(schedule && now.getTime() >= Date.parse(schedule.ends_at)),
   };
 }

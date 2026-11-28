@@ -34,6 +34,7 @@ type Props = {
   onStartChange: (date: string) => void;
   onEdit: (row: Row) => void;
   onRemove: (row: Row) => void;
+  onAbsent: (row: Row) => void;
   onLeave: (row: Row) => void;
   onSaveSettings: (values: Row) => Promise<boolean | undefined>;
   busy: boolean;
@@ -46,6 +47,7 @@ export default function DepartmentRoster({
   onStartChange,
   onEdit,
   onRemove,
+  onAbsent,
   onLeave,
   onSaveSettings,
   busy,
@@ -386,20 +388,28 @@ export default function DepartmentRoster({
                               key={s.id}
                               className={`roster-shift ${rosterColor(s)} ${s.state === 'draft' ? 'roster-draft' : ''} ${rosterLeaveConflict(s, leaves) ? 'roster-conflict' : ''}`}
                               disabled={loading || busy}
-                              aria-label={`${readOnly ? 'View' : s.attendance_locked ? 'View recorded' : 'Edit'} schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}${s.state === 'draft' ? ', draft' : ''}`}
-                              onClick={() => onEdit(s)}
+                              aria-label={`${readOnly ? 'View' : s.attendance_confirmation === 'absent' ? 'Correct absent' : s.attendance_locked ? 'View recorded' : 'Edit'} schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}${s.state === 'draft' ? ', draft' : ''}`}
+                              onClick={() =>
+                                !readOnly && s.attendance_confirmation === 'absent'
+                                  ? onAbsent(s)
+                                  : onEdit(s)
+                              }
                               title={
                                 readOnly
                                   ? 'View published schedule'
-                                  : s.attendance_locked
-                                    ? 'Attendance has been recorded. View the original shift.'
-                                    : `Click to edit or delete: ${s.name}${s.remarks ? ' · ' + s.remarks : ''}`
+                                  : s.attendance_confirmation === 'absent'
+                                    ? 'Click to correct this absence.'
+                                    : s.attendance_locked
+                                      ? 'Attendance has been recorded. View the original shift.'
+                                      : `Click to edit or delete: ${s.name}${s.remarks ? ' · ' + s.remarks : ''}`
                               }
                             >
                               <span>{rosterLabel(s)}</span>
                               <small>
                                 {readOnly ? (
                                   'PUBLISHED'
+                                ) : s.attendance_confirmation === 'absent' ? (
+                                  'Correct attendance'
                                 ) : s.attendance_locked ? (
                                   <>
                                     <LockKeyhole size={11} />
@@ -427,22 +437,50 @@ export default function DepartmentRoster({
                           ))}
                           {!readOnly &&
                             !!shifts.length &&
-                            shifts.some((s) => !s.attendance_locked) &&
+                            shifts.some(
+                              (s) =>
+                                !s.attendance_locked ||
+                                (!leave &&
+                                  s.state === 'published' &&
+                                  s.type !== 'day_off' &&
+                                  s.attendance_confirmation !== 'absent'),
+                            ) &&
                             !!e.active && (
                               <div className="roster-assignment-actions">
                                 {shifts
-                                  .filter((s) => !s.attendance_locked)
+                                  .filter(
+                                    (s) =>
+                                      !s.attendance_locked ||
+                                      (!leave &&
+                                        s.state === 'published' &&
+                                        s.type !== 'day_off' &&
+                                        s.attendance_confirmation !== 'absent'),
+                                  )
                                   .map((s) => (
                                     <div className="roster-assignment-action-group" key={s.id}>
-                                      <button
-                                        disabled={loading || busy}
-                                        aria-label={`Delete schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}`}
-                                        title={`Delete ${rosterLabel(s)}`}
-                                        onClick={() => onRemove(s)}
-                                      >
-                                        <Trash2 size={12} />
-                                        Delete
-                                      </button>
+                                      {!leave &&
+                                        s.state === 'published' &&
+                                        s.type !== 'day_off' &&
+                                        s.attendance_confirmation !== 'absent' && (
+                                          <button
+                                            disabled={loading || busy}
+                                            aria-label={`Mark absent for ${e.first_name} ${e.last_name} on ${date}`}
+                                            onClick={() => onAbsent(s)}
+                                          >
+                                            Mark absent
+                                          </button>
+                                        )}
+                                      {!s.attendance_locked && (
+                                        <button
+                                          disabled={loading || busy}
+                                          aria-label={`Delete schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}`}
+                                          title={`Delete ${rosterLabel(s)}`}
+                                          onClick={() => onRemove(s)}
+                                        >
+                                          <Trash2 size={12} />
+                                          Delete
+                                        </button>
+                                      )}
                                     </div>
                                   ))}
                               </div>
@@ -519,6 +557,10 @@ export default function DepartmentRoster({
             <span>
               <i className="roster-on-leave" />
               LEAVE (approved)
+            </span>
+            <span>
+              <i className="absent" />
+              ABSENT (confirmed)
             </span>
             {!readOnly && (
               <span>

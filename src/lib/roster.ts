@@ -96,9 +96,12 @@ export function rosterTime(value: string) {
   );
 }
 export function rosterLabel(s: Row) {
-  return s.type === 'day_off' ? 'OFF' : `${rosterTime(s.starts_at)} – ${rosterTime(s.ends_at)}`;
+  const label =
+    s.type === 'day_off' ? 'OFF' : `${rosterTime(s.starts_at)} – ${rosterTime(s.ends_at)}`;
+  return s.attendance_confirmation === 'absent' ? `ABSENT · ${label}` : label;
 }
 export function rosterColor(s: Row) {
+  if (s.attendance_confirmation === 'absent') return 'absent';
   if (s.type === 'day_off') return 'off';
   if (rosterTime(s.starts_at) === '0800H' && rosterTime(s.ends_at) === '1700H') return 'office';
   const hour = Number(rosterTime(s.starts_at).slice(0, 2));

@@ -501,6 +501,11 @@
   background: #e6d7f5;
   color: #633897;
 }
+.roster-shift.absent,
+.roster-legend i.absent {
+  background: #f6c8c8;
+  color: #8c1c1c;
+}
 .roster-assignment-actions {
   display: flex;
   flex-wrap: wrap;

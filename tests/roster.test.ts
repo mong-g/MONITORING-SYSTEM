@@ -13,6 +13,16 @@ import {
 } from '../src/lib/roster.ts';
 import { shiftBounds } from '../src/lib/domain.ts';
 
+test('confirmed absences are visible on the roster while retaining the original duty times', () => {
+  const shift = {
+    ...shiftBounds('2026-11-28', '08:00', '17:00'),
+    type: 'work',
+    attendance_confirmation: 'absent',
+  };
+  assert.equal(rosterLabel(shift), 'ABSENT · 0800H – 1700H');
+  assert.equal(rosterColor(shift), 'absent');
+});
+
 test('company cutoffs include their exact 10th, 11th, 25th, and 26th boundaries', () => {
   for (const [date, start, end, kind] of [
     ['2026-11-01', '2026-10-26', '2026-11-10', '26-10'],

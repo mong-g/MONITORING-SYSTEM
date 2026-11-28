@@ -582,7 +582,8 @@ test('pending leave does not change attendance; approved leave does', async () =
   let r = (await snapshot(monitor, '2026-11-24', now)).rows.find(
     (r: any) => r.id === e.employee_id,
   );
-  assert.equal(r.status, 'Unconfirmed');
+  assert.equal(r.status, 'Present');
+  assert.equal(r.presence_source, 'schedule');
   const l = await one('SELECT id FROM leave_requests WHERE employee_id=?', e.employee_id);
   await mutate(admin, 'leave.review', { id: l.id, status: 'approved' }, now);
   r = (await snapshot(monitor, '2026-11-24', now)).rows.find((r: any) => r.id === e.employee_id);
@@ -770,6 +771,79 @@ test('explicit correction can clear mistaken timestamps while retaining original
   );
   assert.equal(JSON.parse(history.before_value).time_in, now.toISOString());
 });
+test('automatic presence does not write timestamps and Admin or Concierge can override it', async () => {
+  const concierge = { id: randomUUID(), role: 'concierge', name: 'Test Concierge' };
+  await run(
+    'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
+    concierge.id,
+    randomUUID() + '@test.example',
+    hashPassword('Test only'),
+    'concierge',
+    null,
+    concierge.name,
+  );
+  for (const actor of [admin, concierge]) {
+    const e = await employee(),
+      s = await schedule(e);
+    const row = async (at = now) =>
+      (await snapshot(monitor, '2026-11-24', at)).rows.find((r: any) => r.id === e.employee_id);
+    const initial = await row();
+    assert.equal(initial.status, 'Present');
+    assert.equal(initial.availability, 'Currently On Duty');
+    assert.equal(initial.presence_source, 'schedule');
+    assert.equal(initial.attendance, null);
+    assert.equal(
+      await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+      undefined,
+    );
+    for (const role of ['monitor', 'it', 'employee']) {
+      await assert.rejects(
+        () =>
+          mutate(
+            { ...e, role },
+            'attendance.adjust',
+            { schedule_id: s.id, confirmation: 'absent', reason: 'Unauthorized absence' },
+            now,
+          ),
+        /permission/,
+      );
+    }
+    await mutate(
+      actor,
+      'attendance.adjust',
+      { schedule_id: s.id, confirmation: 'absent', reason: 'Employee did not report for duty.' },
+      now,
+    );
+    assert.equal((await row()).status, 'Absent');
+    assert.equal((await row()).availability, 'Unavailable');
+    const saved = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+    assert.equal(saved.time_in, null);
+    assert.equal(saved.time_out, null);
+    const roster = (await snapshot(monitor, '2026-11-24', now)).schedules.find(
+      (r: any) => r.id === s.id,
+    );
+    assert.equal(roster.attendance_confirmation, 'absent');
+    const audit = await one(
+      "SELECT * FROM audit_logs WHERE target_id=? AND action='attendance.adjusted'",
+      s.id,
+    );
+    assert.equal(audit.user_id, actor.id);
+    assert.equal((await row(new Date('2026-11-26T04:00:00Z'))).status, 'Absent');
+    await mutate(
+      actor,
+      'attendance.adjust',
+      {
+        schedule_id: s.id,
+        confirmation: 'present',
+        reason: 'Employee arrived; absence corrected.',
+      },
+      now,
+    );
+    assert.equal((await row()).status, 'Present');
+    assert.equal((await row()).availability, 'Currently On Duty');
+  }
+});
+
 test('a completed morning shift does not mask an upcoming second shift', async () => {
   const e = await employee();
   const first = await schedule(e, { start_time: '06:00', end_time: '10:00' });
