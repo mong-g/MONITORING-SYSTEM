@@ -66,6 +66,7 @@ export async function db(): Promise<DatabaseSync | Pool> {
       '002_department_rosters.sql',
       '003_day_off_work_dates.sql',
       '004_retention_settings.sql',
+      '007_employee_deletions.sql',
     ])
       d.exec(readFileSync(resolve(process.cwd(), 'database/migrations', migration), 'utf8'));
     for (const [role, file] of [

@@ -253,7 +253,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
   }
   if (['admin', 'concierge'].includes(user.role)) {
     result.employees = await all(
-      'SELECT e.*,u.role,d.name department FROM employees e JOIN departments d ON d.id=e.department_id LEFT JOIN users u ON u.employee_id=e.id ORDER BY e.first_name',
+      'SELECT e.*,u.role,d.name department,x.deleted_at FROM employees e JOIN departments d ON d.id=e.department_id LEFT JOIN users u ON u.employee_id=e.id LEFT JOIN employee_deletions x ON x.employee_id=e.id ORDER BY e.first_name',
     );
     result.templates = await all('SELECT * FROM shift_templates ORDER BY start_time');
     result.roster_settings = await all('SELECT * FROM department_rosters');
@@ -302,7 +302,8 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'leave.assign',
     'settings.save',
   ];
-  if (
+  if (['employee.delete', 'employee.restore'].includes(action)) requireRole(user, 'admin');
+  else if (
     ['account.password.set', 'account.login.set', 'employee.reset', 'department.delete'].includes(
       action,
     )
@@ -314,6 +315,8 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
   else throw new AppError('Unknown action.', 404);
   const requiredIds: Record<string, string[]> = {
     'employee.save': ['department_id'],
+    'employee.delete': ['id'],
+    'employee.restore': ['id'],
     'employee.reset': ['id'],
     'account.password.set': ['id'],
     'account.login.set': ['id'],
@@ -339,6 +342,66 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       );
   }
   return await transaction(async () => {
+    if (action === 'employee.delete' || action === 'employee.restore') {
+      requireRole(user, 'admin');
+      const employee = await one('SELECT * FROM employees WHERE id=?', data.id);
+      assert(employee, 'Employee not found.', 404);
+      const account = await one('SELECT id,role FROM users WHERE employee_id=?', employee.id);
+      assert(
+        account?.role === 'employee',
+        'Privileged accounts cannot be removed through employee management.',
+        403,
+      );
+      const deletion = await one(
+        'SELECT * FROM employee_deletions WHERE employee_id=?',
+        employee.id,
+      );
+      if (action === 'employee.delete') {
+        if (deletion) return { message: 'Employee is already deleted. History is preserved.' };
+        await run(
+          'INSERT INTO employee_deletions VALUES(?,?,?)',
+          employee.id,
+          user.id,
+          now.toISOString(),
+        );
+        await run('UPDATE employees SET active=0 WHERE id=?', employee.id);
+        await run('UPDATE users SET active=0 WHERE id=?', account.id);
+        await run('DELETE FROM sessions WHERE user_id=?', account.id);
+        await audit(
+          user,
+          'employee.deleted',
+          employee.id,
+          { active: employee.active },
+          { active: 0, deleted_at: now.toISOString() },
+          'Removed from the employee directory by Admin; schedule and attendance history preserved.',
+        );
+        return {
+          message:
+            'Employee deleted from the directory. Access revoked; schedule and attendance history preserved.',
+        };
+      }
+      assert(deletion, 'This employee is not deleted.');
+      const error = inputError('employee-id', employee.code, 'Employee ID');
+      assert(!error, error + ' Edit the deleted employee before restoring.');
+      assert(
+        await one('SELECT id FROM departments WHERE id=? AND active=1', employee.department_id),
+        'Restore the department before restoring this employee.',
+      );
+      await run('DELETE FROM employee_deletions WHERE employee_id=?', employee.id);
+      await run('UPDATE employees SET active=1 WHERE id=?', employee.id);
+      await run('UPDATE users SET active=1 WHERE id=?', account.id);
+      await audit(
+        user,
+        'employee.restored',
+        employee.id,
+        { active: 0, deleted_at: deletion.deleted_at },
+        { active: 1 },
+        'Employee restored by Admin.',
+      );
+      return {
+        message: 'Employee restored and activated. Existing schedule history is available.',
+      };
+    }
     if (action === 'employee.save') {
       requireRole(user, 'admin', 'concierge');
       assert(
@@ -363,6 +426,15 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       );
       const role = 'employee';
       const active = data.active === false || data.active === 0 ? 0 : 1;
+      if (
+        old &&
+        (await one('SELECT employee_id FROM employee_deletions WHERE employee_id=?', old.id))
+      )
+        assert(
+          user.role === 'admin' && active === 0,
+          'Only Admin can edit deleted employees. Use Restore to activate a deleted employee.',
+          403,
+        );
       if (old) {
         const account = await one('SELECT * FROM users WHERE employee_id=?', id);
         assert(account, 'Employee account not found.', 404);

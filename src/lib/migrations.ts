@@ -40,6 +40,17 @@ export async function migratePostgres() {
       await client.query(await readFile(resolve('database/postgres/003_it_security.sql'), 'utf8'));
       await client.query('INSERT INTO schema_migrations(version) VALUES($1)', ['003_it_security']);
     }
+    const deletions = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [
+      '004_employee_deletions',
+    ]);
+    if (!deletions.rowCount) {
+      await client.query(
+        await readFile(resolve('database/postgres/004_employee_deletions.sql'), 'utf8'),
+      );
+      await client.query('INSERT INTO schema_migrations(version) VALUES($1)', [
+        '004_employee_deletions',
+      ]);
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

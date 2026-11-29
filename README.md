@@ -153,7 +153,13 @@ Dates run across the top, with the work date and weekday on separate lines. Clic
 
 **LEAVE** opens an administrator-approved leave form for the selected employee and date. Choose the leave type, dates, and confidential reason. Replacing overlapping work or OFF assignments requires checking the replacement option; any replaced assignments remain in history. Shifts with recorded attendance cannot be replaced. Saved leave appears as a purple **LEAVE** cell, which can be clicked to edit or remove the approved leave. Removing leave does not automatically restore previously cancelled shifts.
 
-**Edit heading & notes** saves a separate title, copy label, and instructions for each department. The month/year heading follows the selected dates automatically, including periods spanning two months. **Print roster** opens the browser print dialog with a landscape sheet layout.
+**Edit heading & notes** saves a separate title, copy label, and instructions for each department. The month/year heading follows the selected dates automatically, including periods spanning two months. **Print schedule** opens the browser print dialog with a landscape sheet layout.
+
+Admin can remove an employee using **Employees → Delete → Confirm**. This removes the employee from the directory and active monitoring, disables their login, and revokes existing sessions. Schedule, attendance, leave, and audit history remain available. Only Admin can delete or restore employees; Concierge retains employee editing and scheduling access.
+
+To restore an employee, Admin selects **Show deleted employees → Restore → Confirm**. The employee must have an 8-digit ID and an active department. Admin can edit a deleted employee's details before restoring them. Empty schedule cells display **+**; for inactive employees, clicking it explains how to activate or restore the employee before assigning a new shift.
+
+Before deploying this employee deletion update, run `npm run db:migrate` against the intended Neon database to add migration `004_employee_deletions`. It adds a history marker table without deleting existing records or changing passwords.
 
 OFF prevents a new shift from starting on that work date, while allowing the previous date's overnight shift to finish. Working shifts still cannot overlap. Assignments with recorded attendance open as read-only shift details; use attendance corrections to preserve their original schedule history. Draft assignments are visible only to Admin and Concierge. Approved-leave conflicts are flagged, and changes use the same audit and synchronization workflows as the other schedule views.
 

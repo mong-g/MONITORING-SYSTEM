@@ -5,9 +5,12 @@ try {
   const applied = new Set(
     (await all('SELECT version FROM schema_migrations')).map((row) => row.version),
   );
-  const schemaReady = ['001_staffconnect', '002_monitor_role', '003_it_security'].every((version) =>
-    applied.has(version),
-  );
+  const schemaReady = [
+    '001_staffconnect',
+    '002_monitor_role',
+    '003_it_security',
+    '004_employee_deletions',
+  ].every((version) => applied.has(version));
   if (!schemaReady) throw new Error('Run npm run db:migrate before using this deployment.');
   const accounts = await all('SELECT email,password_hash,role FROM users WHERE active=1');
   const sample = accounts.some(

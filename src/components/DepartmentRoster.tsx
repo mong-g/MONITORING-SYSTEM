@@ -33,6 +33,7 @@ type Props = {
   start: string;
   onStartChange: (date: string) => void;
   onEdit: (row: Row) => void;
+  onInactiveEmployee: (row: Row) => void;
   onRemove: (row: Row) => void;
   onAbsent: (row: Row) => void;
   onLeave: (row: Row) => void;
@@ -46,6 +47,7 @@ export default function DepartmentRoster({
   start,
   onStartChange,
   onEdit,
+  onInactiveEmployee,
   onRemove,
   onAbsent,
   onLeave,
@@ -517,13 +519,17 @@ export default function DepartmentRoster({
                               LEAVE{shifts.length > 0 && <small>Review conflict</small>}
                             </button>
                           )}
-                          {!shifts.length && !leave && !readOnly && !!e.active ? (
+                          {!shifts.length && !leave && !readOnly ? (
                             <button
                               className="roster-empty-cell"
                               disabled={loading || busy}
-                              title="Create a shift for this employee and date"
-                              aria-label={`Assign shift for ${e.first_name} ${e.last_name} on ${date}`}
-                              onClick={() => addShift(e, date)}
+                              title={
+                                e.active
+                                  ? 'Create a shift for this employee and date'
+                                  : 'Activate or restore this employee before assigning a shift'
+                              }
+                              aria-label={`${e.active ? 'Assign shift' : 'Manage inactive employee'} for ${e.first_name} ${e.last_name} on ${date}`}
+                              onClick={() => (e.active ? addShift(e, date) : onInactiveEmployee(e))}
                             >
                               <Plus size={15} />
                             </button>
@@ -542,15 +548,6 @@ export default function DepartmentRoster({
                                 <Plus size={11} />
                               </button>
                             )
-                          )}
-                          {!e.active && !shifts.length && !leave && (
-                            <span
-                              className="roster-inactive-cell"
-                              title="Inactive employee — new shifts cannot be assigned"
-                              aria-label="Inactive employee — history only"
-                            >
-                              —
-                            </span>
                           )}
                         </div>
                       </td>

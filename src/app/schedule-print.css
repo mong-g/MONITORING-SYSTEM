@@ -203,11 +203,6 @@
     min-height: 10mm;
     height: auto;
   }
-  .roster-inactive-cell {
-    min-height: 10mm;
-    color: #777;
-    font-size: 6pt;
-  }
   .roster-shift,
   .roster-empty-cell {
     width: 100%;

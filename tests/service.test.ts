@@ -74,6 +74,150 @@ async function schedule(e: any, extra: any = {}) {
     e.employee_id,
   );
 }
+test('Admin deletion revokes access, preserves history, and supports audited restoration', async () => {
+  const e = await employee();
+  const s = await schedule(e);
+  await mutate(
+    admin,
+    'attendance.adjust',
+    {
+      schedule_id: s.id,
+      confirmation: 'absent',
+      reason: 'Test absence history',
+    },
+    now,
+  );
+  await mutate(
+    admin,
+    'leave.assign',
+    {
+      employee_id: e.employee_id,
+      type_id: leaveType,
+      starts_on: '2026-11-25',
+      ends_on: '2026-11-25',
+      reason: 'Test leave history',
+    },
+    now,
+  );
+  const { login, sessionUser } = await import('../src/lib/accounts.ts');
+  const password = 'Deletion fixture password';
+  await run('UPDATE users SET password_hash=? WHERE id=?', hashPassword(password), e.id);
+  const { token } = await login(e.email, password, now.getTime());
+  assert.equal((await sessionUser(token, now)).id, e.id);
+  const history = {
+    schedule: await one('SELECT * FROM schedules WHERE id=?', s.id),
+    attendance: await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+    leave: await all('SELECT * FROM leave_requests WHERE employee_id=?', e.employee_id),
+  };
+  await mutate(admin, 'employee.delete', { id: e.employee_id }, now);
+  assert.equal((await one('SELECT active FROM employees WHERE id=?', e.employee_id)).active, 0);
+  assert.equal((await one('SELECT active FROM users WHERE id=?', e.id)).active, 0);
+  assert.equal(await sessionUser(token, now), null);
+  assert.equal((await one('SELECT count(*) n FROM sessions WHERE user_id=?', e.id)).n, 0);
+  await assert.rejects(() => login(e.email, password, now.getTime()), /incorrect/);
+  const data = await snapshot(admin, '2026-11-24', now);
+  assert(data.employees.find((r: any) => r.id === e.employee_id).deleted_at);
+  assert(!data.rows.some((r: any) => r.id === e.employee_id));
+  assert(data.schedules.some((r: any) => r.id === s.id));
+  await assert.rejects(() => schedule(e, { work_date: '2026-11-26' }), /active employee/);
+  await mutate(admin, 'employee.delete', { id: e.employee_id }, now);
+  assert.equal(
+    (
+      await one(
+        "SELECT count(*) n FROM audit_logs WHERE target_id=? AND action='employee.deleted'",
+        e.employee_id,
+      )
+    ).n,
+    1,
+  );
+  await mutate(admin, 'employee.restore', { id: e.employee_id }, now);
+  assert.equal(
+    await one('SELECT * FROM employee_deletions WHERE employee_id=?', e.employee_id),
+    undefined,
+  );
+  assert.equal((await one('SELECT active FROM employees WHERE id=?', e.employee_id)).active, 1);
+  assert.equal((await one('SELECT active FROM users WHERE id=?', e.id)).active, 1);
+  assert.equal(await sessionUser(token, now), null);
+  assert((await login(e.email, password, now.getTime())).token);
+  assert.deepEqual(await one('SELECT * FROM schedules WHERE id=?', s.id), history.schedule);
+  assert.deepEqual(
+    await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+    history.attendance,
+  );
+  assert.deepEqual(
+    await all('SELECT * FROM leave_requests WHERE employee_id=?', e.employee_id),
+    history.leave,
+  );
+  assert(
+    await one(
+      "SELECT id FROM audit_logs WHERE target_id=? AND action='employee.restored'",
+      e.employee_id,
+    ),
+  );
+});
+
+test('employee delete and restore are Admin-only and cannot target privileged accounts', async () => {
+  const e = await employee();
+  for (const role of ['concierge', 'it', 'monitor', 'employee']) {
+    for (const action of ['employee.delete', 'employee.restore'])
+      await assert.rejects(
+        () => mutate({ ...e, role }, action, { id: e.employee_id }, now),
+        (error: any) => error.status === 403,
+      );
+  }
+  assert.equal((await one('SELECT active FROM employees WHERE id=?', e.employee_id)).active, 1);
+  await run("UPDATE users SET role='admin' WHERE id=?", e.id);
+  await assert.rejects(
+    () => mutate(admin, 'employee.delete', { id: e.employee_id }, now),
+    /Privileged accounts/,
+  );
+  assert.equal(
+    await one('SELECT * FROM employee_deletions WHERE employee_id=?', e.employee_id),
+    undefined,
+  );
+  await run("UPDATE users SET role='employee' WHERE id=?", e.id);
+});
+
+test('deleted legacy IDs can be corrected, but normal edits cannot bypass restoration', async () => {
+  const e = await employee();
+  await run("UPDATE employees SET code='123456789' WHERE id=?", e.employee_id);
+  await mutate(admin, 'employee.delete', { id: e.employee_id }, now);
+  await assert.rejects(
+    () => mutate(admin, 'employee.restore', { id: e.employee_id }, now),
+    /exactly 8 digits/,
+  );
+  const record = await one('SELECT * FROM employees WHERE id=?', e.employee_id);
+  const edited = { ...record, code: '00998877', active: false };
+  await assert.rejects(
+    () => mutate({ ...admin, role: 'concierge' }, 'employee.save', edited, now),
+    /Only Admin/,
+  );
+  await assert.rejects(
+    () => mutate(admin, 'employee.save', { ...edited, active: true }, now),
+    /Use Restore/,
+  );
+  await mutate(admin, 'employee.save', edited, now);
+  await mutate(admin, 'employee.restore', { id: e.employee_id }, now);
+  assert.equal(
+    (await one('SELECT code FROM employees WHERE id=?', e.employee_id)).code,
+    '00998877',
+  );
+});
+
+test('restoration requires an active department and rolls back on failure', async () => {
+  const e = await employee();
+  const department = randomUUID();
+  await run('INSERT INTO departments VALUES(?,?,0)', department, 'Archived Department');
+  await mutate(admin, 'employee.delete', { id: e.employee_id }, now);
+  await run('UPDATE employees SET department_id=? WHERE id=?', department, e.employee_id);
+  await assert.rejects(
+    () => mutate(admin, 'employee.restore', { id: e.employee_id }, now),
+    /Restore the department/,
+  );
+  assert(await one('SELECT * FROM employee_deletions WHERE employee_id=?', e.employee_id));
+  assert.equal((await one('SELECT active FROM employees WHERE id=?', e.employee_id)).active, 0);
+  assert.equal((await one('SELECT active FROM users WHERE id=?', e.id)).active, 0);
+});
 test('password hashes use unique salts and verify securely', () => {
   const h = hashPassword('test-password');
   assert(verifyPassword('test-password', h));

@@ -42,6 +42,7 @@ import {
   KeyRound,
   Pencil,
   Ban,
+  Trash2,
   CircleCheck,
   CircleAlert,
   Radio,
@@ -188,6 +189,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
       initial.user.role !== 'employee' ? 'roster' : 'week',
     ),
     [showRemovedSchedules, setShowRemovedSchedules] = useState(false),
+    [showDeletedEmployees, setShowDeletedEmployees] = useState(false),
     [lastSync, setLastSync] = useState(initial.server_time);
   const user = data.user,
     admin = ['admin', 'concierge'].includes(user.role),
@@ -1197,9 +1199,25 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               <div className="panel-title">
                 <div>
                   <h2>
-                    People directory <span className="count-chip">{data.employees.length}</span>
+                    People directory{' '}
+                    <span className="count-chip">
+                      {
+                        data.employees.filter((e: Row) => !e.deleted_at || showDeletedEmployees)
+                          .length
+                      }
+                    </span>
                   </h2>
                   <p>Manage employee profiles, accounts, and access.</p>
+                  {user.role === 'admin' && (
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={showDeletedEmployees}
+                        onChange={(event) => setShowDeletedEmployees(event.target.checked)}
+                      />
+                      Show deleted employees
+                    </label>
+                  )}
                 </div>
                 <div className="search-field">
                   <Search size={17} />
@@ -1224,10 +1242,12 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   </thead>
                   <tbody>
                     {data.employees
-                      .filter((e: Row) =>
-                        `${e.first_name} ${e.last_name} ${e.code}`
-                          .toLowerCase()
-                          .includes(search.toLowerCase()),
+                      .filter(
+                        (e: Row) =>
+                          (!e.deleted_at || showDeletedEmployees) &&
+                          `${e.first_name} ${e.last_name} ${e.code}`
+                            .toLowerCase()
+                            .includes(search.toLowerCase()),
                       )
                       .map((e: Row) => (
                         <tr key={e.id}>
@@ -1251,8 +1271,16 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                             <small>{e.role}</small>
                           </td>
                           <td>
-                            <Badge value={e.active ? 'Active' : 'Deactivated'} />
-                            <small>{e.active ? 'Active account' : 'Deactivated'}</small>
+                            <Badge
+                              value={e.deleted_at ? 'Deleted' : e.active ? 'Active' : 'Deactivated'}
+                            />
+                            <small>
+                              {e.deleted_at
+                                ? 'History retained'
+                                : e.active
+                                  ? 'Active account'
+                                  : 'Deactivated'}
+                            </small>
                           </td>
                           <td>
                             <div className="button-row">
@@ -1263,24 +1291,29 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                                 <Pencil size={15} />
                                 Edit
                               </button>
-                              <button
-                                className="icon-button"
-                                hidden={!it}
-                                title="Reset password"
-                                aria-label={`Reset password for ${e.first_name}`}
-                                onClick={() =>
-                                  setModal({
-                                    kind: 'confirm',
-                                    title: 'Reset account password?',
-                                    description:
-                                      'This issues a temporary password and immediately revokes existing sessions.',
-                                    action: 'employee.reset',
-                                    payload: { id: e.id },
-                                  })
-                                }
-                              >
-                                <KeyRound size={16} />
-                              </button>
+                              {user.role === 'admin' && (
+                                <button
+                                  className={`subtle-button ${e.deleted_at ? '' : 'text-red'}`}
+                                  disabled={busy}
+                                  aria-label={`${e.deleted_at ? 'Restore' : 'Delete'} employee ${e.first_name} ${e.last_name}`}
+                                  onClick={() =>
+                                    setModal({
+                                      kind: 'confirm',
+                                      title: e.deleted_at
+                                        ? 'Restore this employee?'
+                                        : 'Delete this employee?',
+                                      description: e.deleted_at
+                                        ? `Restore ${e.first_name} ${e.last_name} to the directory and reactivate their account?`
+                                        : `Remove ${e.first_name} ${e.last_name} from the employee directory and revoke their login? Schedule, attendance, leave, and audit history will be preserved. You can restore them using Show deleted employees.`,
+                                      action: e.deleted_at ? 'employee.restore' : 'employee.delete',
+                                      payload: { id: e.id },
+                                    })
+                                  }
+                                >
+                                  {!e.deleted_at && <Trash2 size={15} />}
+                                  {e.deleted_at ? 'Restore' : 'Delete'}
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1290,13 +1323,15 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               </div>
             </section>
           )}
-          {view === 'employees' && admin && !data.employees.length && (
-            <section className="panel empty">
-              <Users />
-              <h3>Add your first employee</h3>
-              <p>Enter employee names and details manually, then assign their department.</p>
-            </section>
-          )}
+          {view === 'employees' &&
+            admin &&
+            !data.employees.some((e: Row) => !e.deleted_at || showDeletedEmployees) && (
+              <section className="panel empty">
+                <Users />
+                <h3>Add your first employee</h3>
+                <p>Enter employee names and details manually, then assign their department.</p>
+              </section>
+            )}
           {view === 'departments' && (
             <div className="department-cards">
               {data.departments
@@ -1448,6 +1483,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   busy={busy}
                   onSaveSettings={(values) => action('roster.settings.save', values)}
                   onRemove={removeSchedule}
+                  onInactiveEmployee={(row) => setModal({ kind: 'inactiveEmployee', row })}
                   onAbsent={(row) => setModal({ kind: 'adjust', row, confirmation: 'absent' })}
                   onLeave={(row) => setModal({ kind: 'adminLeave', row })}
                   onEdit={(row) =>
@@ -2029,33 +2065,35 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               ? modal.row?.id
                 ? 'Edit approved leave'
                 : 'Assign approved leave'
-              : modal.kind === 'detail'
-                ? `${modal.row.first_name} ${modal.row.last_name}`
-                : modal.kind === 'employee'
-                  ? modal.row?.id
-                    ? 'Edit employee'
-                    : 'Add employee'
-                  : modal.kind === 'department'
-                    ? modal.row
-                      ? 'Edit department'
-                      : 'Add department'
-                    : modal.kind === 'schedule'
-                      ? modal.row?.id
-                        ? 'Edit shift'
-                        : 'Create schedule'
-                      : modal.kind === 'leave'
-                        ? 'Request time away'
-                        : modal.kind === 'adjust'
-                          ? 'Attendance correction'
-                          : modal.kind === 'review'
-                            ? `${modal.decision === 'approved' ? 'Approve' : 'Reject'} leave request`
-                            : modal.kind === 'password'
-                              ? 'Change your password'
-                              : modal.kind === 'credential'
-                                ? 'Account credentials'
-                                : modal.kind === 'confirm'
-                                  ? modal.title
-                                  : 'Shift details'
+              : modal.kind === 'inactiveEmployee'
+                ? 'Employee is inactive'
+                : modal.kind === 'detail'
+                  ? `${modal.row.first_name} ${modal.row.last_name}`
+                  : modal.kind === 'employee'
+                    ? modal.row?.id
+                      ? 'Edit employee'
+                      : 'Add employee'
+                    : modal.kind === 'department'
+                      ? modal.row
+                        ? 'Edit department'
+                        : 'Add department'
+                      : modal.kind === 'schedule'
+                        ? modal.row?.id
+                          ? 'Edit shift'
+                          : 'Create schedule'
+                        : modal.kind === 'leave'
+                          ? 'Request time away'
+                          : modal.kind === 'adjust'
+                            ? 'Attendance correction'
+                            : modal.kind === 'review'
+                              ? `${modal.decision === 'approved' ? 'Approve' : 'Reject'} leave request`
+                              : modal.kind === 'password'
+                                ? 'Change your password'
+                                : modal.kind === 'credential'
+                                  ? 'Account credentials'
+                                  : modal.kind === 'confirm'
+                                    ? modal.title
+                                    : 'Shift details'
           }
           onClose={() => {
             setModal(null);
@@ -2067,6 +2105,33 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           {error && (
             <div className="error modal-error" role="alert">
               {error}
+            </div>
+          )}
+          {modal.kind === 'inactiveEmployee' && (
+            <div className="form-body">
+              <p>
+                {modal.row.first_name} {modal.row.last_name} is{' '}
+                {modal.row.deleted_at ? 'deleted' : 'inactive'}. New shifts require an active
+                employee.
+              </p>
+              <p>
+                {modal.row.deleted_at
+                  ? 'Admin can use Employees → Show deleted employees → Restore. Correct the employee ID to exactly 8 digits before restoring if necessary.'
+                  : 'Edit the employee, enter their correct 8-digit ID, and set Account status to Active. Then click + again to assign a shift.'}
+              </p>
+              <div className="form-actions">
+                <button className="secondary" onClick={closeModal}>
+                  Close
+                </button>
+                {(!modal.row.deleted_at || user.role === 'admin') && (
+                  <button
+                    className="primary"
+                    onClick={() => setModal({ kind: 'employee', row: modal.row })}
+                  >
+                    Edit employee
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {modal.kind === 'detail' && (
@@ -2251,7 +2316,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 </Field>
                 <Field label="Account status">
                   <select name="active" defaultValue={modal.row?.active === 0 ? 'false' : 'true'}>
-                    <option value="true">Active</option>
+                    <option value="true" disabled={!!modal.row?.deleted_at}>
+                      Active
+                    </option>
                     <option value="false">Deactivated</option>
                   </select>
                 </Field>

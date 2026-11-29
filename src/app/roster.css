@@ -109,13 +109,6 @@
   font-size: 13px;
   line-height: 1.6;
 }
-.roster-inactive-cell {
-  display: grid;
-  place-items: center;
-  min-height: 88px;
-  flex: 1;
-  color: #8d96a3;
-}
 .roster-scroll {
   overflow: auto;
   max-height: 75vh;

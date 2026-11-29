@@ -8,6 +8,7 @@ const TABLES = [
   'departments',
   'employees',
   'users',
+  'employee_deletions',
   'shift_templates',
   'schedules',
   'attendance_records',
@@ -29,6 +30,7 @@ const TIMESTAMPS = new Set([
   'verified_at',
   'scheduled_start',
   'scheduled_end',
+  'deleted_at',
 ]);
 function canonical(row: Record<string, any>) {
   return JSON.stringify(
@@ -81,7 +83,11 @@ export async function importSqlite(
           );
       const counts: Record<string, number> = {};
       for (const table of TABLES) {
-        const rows = copy.prepare(`SELECT * FROM "${table}"`).all() as Record<string, any>[];
+        const rows =
+          table === 'employee_deletions' &&
+          !copy.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name=?").get(table)
+            ? []
+            : (copy.prepare(`SELECT * FROM "${table}"`).all() as Record<string, any>[]);
         for (const row of rows) {
           if (table === 'system_settings' && row.key === 'retention_enabled') row.value = '0';
           const keys = Object.keys(row);
