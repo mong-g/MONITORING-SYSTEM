@@ -1,7 +1,7 @@
 'use client';
 import ValidatedForm from './ValidatedForm';
 import { useState, useRef } from 'react';
-import { readApiResponse } from '@/lib/client-api';
+import { fetchWithTimeout, readApiResponse } from '@/lib/client-api';
 import { ShieldCheck, Clock3, Users, Eye } from 'lucide-react';
 import Brand from './Brand';
 import Watermark from './Watermark';
@@ -48,7 +48,7 @@ export default function Login() {
             setError('');
             const data = Object.fromEntries(new FormData(e.currentTarget));
             try {
-              const r = await fetch('/api/auth/login', {
+              const r = await fetchWithTimeout('/api/auth/login', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(data),

@@ -71,6 +71,9 @@ export default function DepartmentRoster({
     if (start !== cutoffStart) onStartChange(cutoffStart);
   }, [start, cutoffStart, onStartChange]);
   const department = data.departments.find((d: Row) => d.id === departmentId);
+  const hasActiveEmployees = (data.employees || data.rows).some(
+    (employee: Row) => employee.department_id === departmentId && !!employee.active,
+  );
   const settings = data.roster_settings?.find((s: Row) => s.department_id === departmentId);
   const leaves = data.roster_leaves || data.leaves || [];
   const employees = (data.employees || data.rows).filter(
@@ -202,7 +205,7 @@ export default function DepartmentRoster({
           disabled={loading || !department}
         >
           <Printer size={16} />
-          Print roster
+          Print schedule
         </button>
       </div>
       {!readOnly && editHeading && department && (
@@ -285,6 +288,13 @@ export default function DepartmentRoster({
           )}
         </div>
       </div>
+      {!readOnly && !hasActiveEmployees && (
+        <p className="roster-state-notice" role="status">
+          No active employees in {department?.name || 'this department'}. Add a real employee in
+          Employees and set their account status to Active to create shifts. Inactive employees’
+          past schedules are shown for history only.
+        </p>
+      )}
       <div
         className="roster-scroll"
         tabIndex={0}
@@ -368,7 +378,7 @@ export default function DepartmentRoster({
                     <span>{e.position}</span>
                     <small>
                       {e.code}
-                      {e.active ? '' : ' · Inactive'}
+                      {e.active ? '' : ' · Inactive — history only'}
                     </small>
                   </th>
                   {dates.map((date) => {
@@ -387,6 +397,18 @@ export default function DepartmentRoster({
                             <button
                               key={s.id}
                               className={`roster-shift ${rosterColor(s)} ${s.state === 'draft' ? 'roster-draft' : ''} ${rosterLeaveConflict(s, leaves) ? 'roster-conflict' : ''}`}
+                              data-print-note={[
+                                s.state === 'draft' ? 'DRAFT' : '',
+                                s.type !== 'day_off' &&
+                                s.ends_at >=
+                                  new Date(
+                                    addDays(s.work_date, 1) + 'T00:00:00+08:00',
+                                  ).toISOString()
+                                  ? '+1 DAY'
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                               disabled={loading || busy}
                               aria-label={`${readOnly ? 'View' : s.attendance_confirmation === 'absent' ? 'Correct absent' : s.attendance_locked ? 'View recorded' : 'Edit'} schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}${s.state === 'draft' ? ', draft' : ''}`}
                               onClick={() =>
@@ -495,10 +517,11 @@ export default function DepartmentRoster({
                               LEAVE{shifts.length > 0 && <small>Review conflict</small>}
                             </button>
                           )}
-                          {!shifts.length && !leave && !readOnly ? (
+                          {!shifts.length && !leave && !readOnly && !!e.active ? (
                             <button
                               className="roster-empty-cell"
-                              disabled={readOnly || loading || busy || !e.active}
+                              disabled={loading || busy}
+                              title="Create a shift for this employee and date"
                               aria-label={`Assign shift for ${e.first_name} ${e.last_name} on ${date}`}
                               onClick={() => addShift(e, date)}
                             >
@@ -519,6 +542,15 @@ export default function DepartmentRoster({
                                 <Plus size={11} />
                               </button>
                             )
+                          )}
+                          {!e.active && !shifts.length && !leave && (
+                            <span
+                              className="roster-inactive-cell"
+                              title="Inactive employee — new shifts cannot be assigned"
+                              aria-label="Inactive employee — history only"
+                            >
+                              —
+                            </span>
                           )}
                         </div>
                       </td>

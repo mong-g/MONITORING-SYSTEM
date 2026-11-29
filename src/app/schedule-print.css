@@ -1,0 +1,306 @@
+@page {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
+@media print {
+  html:has(.department-roster-sheet),
+  body:has(.department-roster-sheet) {
+    color-scheme: light;
+    background: #fff !important;
+    color: #111;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    height: auto;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+
+  body:has(.department-roster-sheet)
+    :is(
+      .sidebar,
+      .sidebar-backdrop,
+      .topbar,
+      .page-heading,
+      .workspace-footer,
+      .toast,
+      .modal,
+      .page-error,
+      .stale-warning,
+      .first-password,
+      .roster-controls,
+      .roster-heading-form,
+      .roster-instructions,
+      .roster-search-row,
+      .roster-state-notice,
+      .roster-footnote
+    ),
+  body:has(.department-roster-sheet) .main-content > :not(:has(.department-roster-sheet)),
+  .panel:has(.department-roster-sheet) > .panel-title {
+    display: none !important;
+  }
+
+  body:has(.department-roster-sheet) :is(.app-shell, .workspace, .main-content),
+  .panel:has(.department-roster-sheet),
+  .department-roster,
+  .roster-scroll,
+  .department-roster-sheet {
+    display: block;
+    position: static;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+    background: #fff;
+    box-shadow: none;
+    transform: none;
+    contain: none;
+    container-type: normal;
+    isolation: auto;
+  }
+
+  .department-roster-sheet {
+    color: #111;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .roster-table {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: 7pt;
+  }
+  .roster-table thead {
+    display: table-header-group;
+  }
+  .roster-table tbody {
+    display: table-row-group;
+  }
+  .roster-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .roster-table .roster-number-col {
+    width: 6mm;
+  }
+  .roster-table .roster-name-col {
+    width: 40mm;
+  }
+  .roster-table .roster-date-col {
+    width: auto;
+  }
+  .roster-table th,
+  .roster-table td {
+    position: static !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    border: 0.25mm solid #333;
+    padding: 0;
+    color: #111;
+    font-size: 7pt;
+    box-shadow: none !important;
+    overflow-wrap: anywhere;
+  }
+  .roster-table .roster-title-row > th > div {
+    position: static;
+    display: flex;
+    flex-direction: column;
+    gap: 1mm;
+    width: 100%;
+    max-width: none;
+    min-height: 0;
+    padding: 2.5mm 3mm;
+  }
+  .roster-title-row h2 {
+    color: #111;
+    font-size: 11pt;
+    line-height: 1.25;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .roster-title-row span {
+    position: static;
+    align-self: flex-end;
+    max-width: 100%;
+    color: #a12020;
+    font-size: 7pt;
+    line-height: 1.2;
+  }
+  .roster-table .roster-period-row th {
+    padding: 2mm;
+    background: #fff;
+    color: #111;
+    font-size: 8pt;
+  }
+  .roster-period-label {
+    position: static;
+    display: block;
+    width: 100%;
+    max-width: none;
+    color: #111;
+  }
+  .roster-cutoff-label {
+    margin-top: 1mm;
+    color: #333;
+    font-size: 7pt;
+  }
+  .roster-table .roster-date-row th,
+  .roster-table .roster-weekday-row th {
+    height: auto;
+    padding: 1.2mm 0.3mm;
+    color: #111;
+    font-size: 7pt;
+    line-height: 1.2;
+  }
+  .roster-table .roster-date-row th {
+    background: #aebdce;
+  }
+  .roster-table .roster-weekday-row th {
+    background: #dedede;
+    font-size: 6pt;
+  }
+  .roster-table .roster-date-row .roster-department-heading {
+    width: auto;
+    padding: 1.5mm;
+    font-size: 7pt;
+  }
+  .roster-table .roster-sticky-number {
+    width: 6mm;
+    padding: 1mm 0;
+    text-align: center;
+    font-size: 7pt;
+  }
+  .roster-table .roster-sticky-name {
+    width: 40mm;
+    padding: 1.5mm;
+    background: #dce8f0;
+  }
+  .roster-table .roster-sticky-name strong {
+    font-size: 7.5pt;
+    line-height: 1.3;
+    color: #111;
+  }
+  .roster-table .roster-sticky-name span,
+  .roster-table .roster-sticky-name small {
+    margin-top: 0.6mm;
+    color: #333;
+    font-size: 6.5pt;
+    line-height: 1.25;
+  }
+  .roster-table .roster-today {
+    box-shadow: none;
+  }
+  .roster-cell-stack {
+    display: block;
+    min-height: 10mm;
+    height: auto;
+  }
+  .roster-inactive-cell {
+    min-height: 10mm;
+    color: #777;
+    font-size: 6pt;
+  }
+  .roster-shift,
+  .roster-empty-cell {
+    width: 100%;
+    min-height: 10mm;
+    height: auto;
+    margin: 0;
+    padding: 1.2mm 0.3mm;
+    border: 0;
+    border-radius: 0;
+    font-size: 6pt;
+    line-height: 1.3;
+    white-space: normal;
+    opacity: 1 !important;
+    box-shadow: none;
+    filter: none;
+    overflow-wrap: normal;
+  }
+  .roster-shift > small {
+    display: none;
+  }
+  .roster-shift[data-print-note]:not([data-print-note=''])::after {
+    content: attr(data-print-note);
+    display: block;
+    margin-top: 0.5mm;
+    color: #222;
+    font-size: 5.5pt;
+  }
+  .roster-shift .roster-conflict-label {
+    display: block;
+    min-height: 0;
+    margin-top: 1mm;
+    color: #8c1c1c;
+    font-size: 5.5pt;
+  }
+  .roster-shift.roster-draft {
+    outline: 0.25mm dashed #635127;
+    outline-offset: -0.5mm;
+  }
+  .roster-shift + .roster-shift {
+    border-top: 0.25mm dotted #555;
+  }
+  .roster-empty-cell {
+    background: #fff;
+  }
+  .roster-assignment-actions,
+  .roster-add-another,
+  .roster-empty-cell > svg,
+  .roster-shift svg {
+    display: none !important;
+  }
+  .roster-sheet-notes,
+  .roster-legend,
+  .print-watermark {
+    position: static;
+    max-width: none;
+    margin: 0;
+    padding: 2.5mm 0;
+    color: #333;
+    font-size: 7pt;
+    background: #fff;
+    break-inside: avoid;
+  }
+  .roster-sheet-notes {
+    border-bottom: 0.25mm solid #bbb;
+  }
+  .roster-sheet-notes strong {
+    font-size: 7pt;
+  }
+  .roster-sheet-notes p {
+    color: #333;
+    font-size: 7pt;
+    line-height: 1.4;
+  }
+  .roster-legend {
+    gap: 2mm 4mm;
+  }
+  .roster-legend > span {
+    gap: 1.5mm;
+  }
+  .roster-legend i {
+    width: 4mm;
+    height: 3mm;
+    border: 0.2mm solid #777;
+  }
+  .print-watermark {
+    display: block;
+    text-align: right;
+    padding-top: 0;
+    font-size: 6.5pt;
+  }
+  .roster-no-employees {
+    position: static;
+    max-width: none;
+    padding: 8mm;
+  }
+}

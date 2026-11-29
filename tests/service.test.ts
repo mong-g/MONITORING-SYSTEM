@@ -33,9 +33,10 @@ await run(
 );
 const leaveType = randomUUID();
 await run('INSERT INTO leave_types VALUES(?,?,1)', leaveType, 'Personal Leave');
-async function employee() {
+let employeeCode = 10000000;
+async function employee(codeOverride?: string) {
   const id = randomUUID(),
-    code = randomUUID(),
+    code = codeOverride || String(++employeeCode),
     email = code + '@test.example';
   await mutate(
     admin,
@@ -84,6 +85,49 @@ test('employee creation persists account and requires password setup', async () 
   assert.equal((await one('SELECT role FROM users WHERE id=?', e.id)).role, 'employee');
   assert(await one('SELECT id FROM employees WHERE id=?', e.employee_id));
 });
+
+test('employee IDs preserve eight digits including leading zeroes and reject duplicate or invalid new IDs', async () => {
+  const e = await employee('00123456');
+  const stored = await one('SELECT * FROM employees WHERE id=?', e.employee_id);
+  assert.equal(stored.code, '00123456');
+  await assert.rejects(
+    () =>
+      mutate(
+        admin,
+        'employee.save',
+        {
+          ...stored,
+          id: undefined,
+          code: '1234567',
+          email: 'invalid-id@test.example',
+        },
+        now,
+      ),
+    /exactly 8 digits/,
+  );
+  await assert.rejects(
+    () =>
+      mutate(
+        admin,
+        'employee.save',
+        {
+          ...stored,
+          id: undefined,
+          email: 'duplicate-id@test.example',
+        },
+        now,
+      ),
+    /unique|duplicate/i,
+  );
+  assert.equal(
+    await one('SELECT id FROM users WHERE email=?', 'invalid-id@test.example'),
+    undefined,
+  );
+  assert.equal(
+    await one('SELECT id FROM users WHERE email=?', 'duplicate-id@test.example'),
+    undefined,
+  );
+});
 test('invalid employee field types cannot be saved and leave the employee and account unchanged', async () => {
   const e = await employee();
   const before = await one('SELECT * FROM employees WHERE id=?', e.employee_id);
@@ -93,6 +137,10 @@ test('invalid employee field types cannot be saved and leave the employee and ac
     { contact: '0912abc6789' },
     { position: 'Technician123' },
     { code: 'IT@001' },
+    { code: '1234567' },
+    { code: '123456789' },
+    { code: '1234567A' },
+    { code: ' 12345678' },
   ]) {
     await assert.rejects(
       async () => await mutate(admin, 'employee.save', { ...before, ...invalid }, now),
@@ -707,6 +755,7 @@ test('last year schedules remain retrievable after new schedules and employee de
   await schedule(e, { work_date: '2026-11-26', start_time: '14:00', end_time: '23:00' });
   const record = await one('SELECT * FROM employees WHERE id=?', e.employee_id);
   await mutate(admin, 'employee.save', { ...record, active: false }, now);
+  await assert.rejects(() => schedule(e, { work_date: '2026-11-27' }), /Select an active employee/);
   const historical = await snapshot(admin, '2025-11-26', now);
   const saved = historical.schedules.find((s: any) => s.id === old.id);
   assert(saved);
@@ -842,6 +891,34 @@ test('automatic presence does not write timestamps and Admin or Concierge can ov
     assert.equal((await row()).status, 'Present');
     assert.equal((await row()).availability, 'Currently On Duty');
   }
+});
+
+test('current absence overrides presence from another shift in the same day', async () => {
+  const e = await employee();
+  await schedule(e, { start_time: '06:00', end_time: '10:00' });
+  await schedule(e, { start_time: '11:00', end_time: '18:00' });
+  const currentShift = await one(
+    'SELECT id FROM schedules WHERE employee_id=? AND starts_at=?',
+    e.employee_id,
+    shiftBounds('2026-11-24', '11:00', '18:00').starts_at,
+  );
+  await mutate(
+    admin,
+    'attendance.adjust',
+    {
+      schedule_id: currentShift.id,
+      confirmation: 'absent',
+      reason: 'Employee missed the second shift.',
+    },
+    now,
+  );
+  const row = (await snapshot(monitor, '2026-11-24', now)).rows.find(
+    (r: any) => r.id === e.employee_id,
+  );
+  assert.equal(row.status, 'Absent');
+  assert.equal(row.availability, 'Unavailable');
+  assert.equal(row.presence_source, null);
+  assert(row.shifts.some((shift: any) => shift.status === 'Present'));
 });
 
 test('a completed morning shift does not mask an upcoming second shift', async () => {

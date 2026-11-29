@@ -79,7 +79,18 @@ export async function POST(
 }
 function errorResponse(e: unknown) {
   const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : '';
-  if (['40001', '40P01', '53300', '57P01'].includes(code))
+  if (
+    [
+      '40001',
+      '40P01',
+      '53300',
+      '57P01',
+      '57014',
+      'ECONNREFUSED',
+      'ECONNRESET',
+      'ETIMEDOUT',
+    ].includes(code)
+  )
     return NextResponse.json(
       { error: 'The database is busy. Please try again shortly.' },
       { status: 503 },

@@ -48,7 +48,7 @@ test('Concierge can create employees and create, edit, publish and remove schedu
   );
   const department = await one("SELECT id FROM departments WHERE name='IT'");
   await mutate(editor, 'employee.save', {
-    code: 'IT-001',
+    code: '10000001',
     first_name: 'Test',
     last_name: 'Person',
     email: 'test.person@example.test',
@@ -56,7 +56,7 @@ test('Concierge can create employees and create, edit, publish and remove schedu
     position: 'Technician',
     hired_on: '2026-01-01',
   });
-  const employee = await one("SELECT id FROM employees WHERE code='IT-001'");
+  const employee = await one("SELECT id FROM employees WHERE code='10000001'");
   await mutate(editor, 'schedule.save', {
     employee_id: employee.id,
     work_date: '2026-11-27',

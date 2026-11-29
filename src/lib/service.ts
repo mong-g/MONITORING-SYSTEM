@@ -32,7 +32,7 @@ function date(value: unknown) {
 }
 function typedText(value: unknown, field: string, rule: InputRule, max: number, required = true) {
   const result = text(value, field, max, required);
-  const error = inputError(rule, result, field, required);
+  const error = inputError(rule, rule === 'employee-id' ? value : result, field, required);
   assert(!error, error);
   return result.normalize('NFC');
 }
@@ -169,6 +169,12 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
         ...attendanceState(effective, a, onLeave(e.id, effective), now, grace),
       };
     });
+    const presentShift = shifts.find((s) => s.status === 'Present');
+    const status = ['Absent', 'On Leave', 'Day Off'].includes(state.status)
+      ? state.status
+      : presentShift
+        ? 'Present'
+        : state.status;
     return {
       ...e,
       schedule: effective ? safeSchedule(effective) : null,
@@ -183,7 +189,13 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
           }
         : null,
       ...state,
-      status: shifts.some((s) => s.status === 'Present') ? 'Present' : state.status,
+      status,
+      presence_source:
+        status === 'Present'
+          ? state.status === 'Present'
+            ? state.presence_source
+            : presentShift?.presence_source || null
+          : null,
       availability: selected === today(now) ? state.availability : 'Historical record',
       shifts,
     };

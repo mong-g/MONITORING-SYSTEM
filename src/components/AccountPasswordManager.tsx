@@ -49,6 +49,7 @@ export default function AccountPasswordManager({
       </div>
       {target && (
         <Modal
+          busy={busy}
           title={
             mode === 'login' ? `Change ${target.name} login name` : `Change ${target.name} password`
           }

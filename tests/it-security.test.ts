@@ -173,7 +173,7 @@ test('editing an employee profile cannot overwrite its IT-managed login name', a
   const department = randomUUID();
   await run('INSERT INTO departments VALUES(?,?,1)', department, 'Login profile test');
   const record = {
-    code: 'LOGIN-001',
+    code: '10000001',
     first_name: 'Profile',
     last_name: 'Employee',
     department_id: department,

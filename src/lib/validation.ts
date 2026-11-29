@@ -3,7 +3,7 @@ export type InputRule = 'person-name' | 'letters' | 'employee-id' | 'contact' | 
 // Preserve accented names and common name separators without accepting digits.
 const personName = /^[\p{L}\p{M}]+(?:[ '\u2019-][\p{L}\p{M}]+)*$/u;
 const letters = /^(?=.*\p{L})[\p{L}\p{M} .'\u2019&()/\-]+$/u;
-const employeeId = /^[\p{L}\p{N}][\p{L}\p{N} ._/-]*$/u;
+const employeeId = /^[0-9]{8}$/;
 
 export function inputError(rule: InputRule, value: unknown, label: string, required = true) {
   if (value === '' || value === undefined || value === null) {
@@ -27,8 +27,6 @@ export function inputError(rule: InputRule, value: unknown, label: string, requi
       ? ''
       : `${label} must contain letters and normal separators, without numbers.`;
   if (rule === 'employee-id')
-    return employeeId.test(normalized)
-      ? ''
-      : `${label} may contain letters, numbers, spaces, dots, hyphens, underscores, and slashes.`;
+    return employeeId.test(value) ? '' : `${label} must contain exactly 8 digits (0–9).`;
   return /^[0-9]{7,15}$/.test(normalized) ? '' : `${label} must contain 7–15 digits only (0–9).`;
 }

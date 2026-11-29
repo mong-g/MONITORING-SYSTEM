@@ -60,7 +60,7 @@ test('setup starts with configured empty departments and preserves manually adde
       import {mutate} from './src/lib/service.ts';
       const admin=await one("SELECT * FROM users WHERE role='admin'");
       const department=await one("SELECT id FROM departments WHERE name='IT'");
-      await mutate(admin,'employee.save',{code:'MANUAL-001',first_name:'Manual',last_name:'Entry',email:'manual@company.example',department_id:department.id,position:'Technician',hired_on:'2026-11-24'});
+      await mutate(admin,'employee.save',{code:'10000001',first_name:'Manual',last_name:'Entry',email:'manual@company.example',department_id:department.id,position:'Technician',hired_on:'2026-11-24'});
     `,
       ],
       { env, encoding: 'utf8' },
@@ -69,7 +69,7 @@ test('setup starts with configured empty departments and preserves manually adde
     seed();
     assert.equal(d.prepare('SELECT count(*) n FROM employees').get()?.n, 1);
     assert.equal(
-      d.prepare("SELECT first_name FROM employees WHERE code='MANUAL-001'").get()?.first_name,
+      d.prepare("SELECT first_name FROM employees WHERE code='10000001'").get()?.first_name,
       'Manual',
     );
     assert.equal(

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { Pool, types, type PoolClient } from 'pg';
+import { attachDatabasePool } from '@vercel/functions';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -33,11 +34,14 @@ export async function db(): Promise<DatabaseSync | Pool> {
         connectionString: url.toString(),
         max: 3,
         connectionTimeoutMillis: 15000,
-        idleTimeoutMillis: 20000,
+        idleTimeoutMillis: 5000,
+        statement_timeout: 12000,
+        idle_in_transaction_session_timeout: 15000,
         allowExitOnIdle: true,
         ...(local ? {} : { ssl: { rejectUnauthorized: true } }),
       });
       pool.on('error', () => console.error('A database connection closed unexpectedly.'));
+      if (process.env.VERCEL) attachDatabasePool(pool);
       globalDb.onyxPool = pool;
     }
     return globalDb.onyxPool;

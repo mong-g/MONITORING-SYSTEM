@@ -19,7 +19,7 @@ Login names can be updated by IT in Account management; they do not need to be e
 The application code is prepared for PostgreSQL. Creating the Neon resource alone does not copy the SQLite records or publish the app. No real Neon database has been connected or modified by the local implementation tests.
 
 1. **Finish creating the Neon database in Vercel Marketplace.** Name it `onyx-staffconnect`, select Singapore, and leave Neon Auth and Realtime off. StaffConnect uses its own database-backed authentication. Use separate databases/branches for Development, Preview, and Production; do not point preview deployments at live employee data. See [Vercel storage setup](https://vercel.com/docs/marketplace-storage).
-2. **Change the two local sample passwords before transferring employee data.** Create the IT owner account with npm run create-it if it does not exist, sign in as IT and use Password management to replace the two known sample passwords. Only IT can change passwords. The importer refuses the original known sample credentials. Do not send passwords or database URLs in chat or commit them to Git.
+2. **Change the two local sample passwords before transferring employee data.** Create the IT owner account with npm run create-it if it does not exist, sign in as IT and use Account management to replace the two known sample passwords. Only IT can change passwords. The importer refuses the original known sample credentials. Do not send passwords or database URLs in chat or commit them to Git.
 3. **Copy Neon's pooled connection string privately.** Open the Neon database's Connect dialog, select its branch/database/role, and enable Connection pooling. The pooled hostname includes `-pooler`. See [Neon connection pooling](https://neon.com/docs/connect/connection-pooling). Create `.env.local` in this project (it is ignored by Git):
 
    ```dotenv
@@ -179,32 +179,22 @@ For an empty database without demonstration records, use `npm run create-admin` 
 
 For this local server, stop the application before backing up the database. Copy the `.local/staffconnect.sqlite` file plus any remaining `-wal` and `-shm` sidecars together to a protected backup directory. Encrypt backups and restrict access because they contain private employee information and password hashes. Keep credentials separate. Restore the saved database files while the server is stopped, set `DATABASE_PATH` if needed, start the server, and verify known employee/shift/leave records and login before resuming use. Test restoration regularly. PostgreSQL deployment should use the provider's managed backups and point-in-time recovery with a documented restore drill.
 
-## Next stages
+## Production verification — 28 November 2026
 
-### Security review — 25 November 2026
-
-The local application passed 69 automated tests, a production build, HTTP security checks, and a browser login/scheduling check under the production Content Security Policy. A read-only check of the current SQLite database returned `quick_check: ok` and zero foreign-key violations. `npm audit --omit=dev` reported zero known vulnerabilities in installed production dependencies on this date. This is a code and local runtime review, not an independent penetration test or an assurance that every defect has been eliminated.
-
-This review added per-response script nonces (without unsafe inline script execution or production `eval`), restricted browser permissions, private no-store responses, a bounded 20 KB JSON request reader, canonical origin support, malformed-record validation, password-change throttling, session rotation after password changes, and authentication audit entries without credentials. Deactivated employee accounts cannot sign in or keep receiving synchronization events. Employee password resets cannot target privileged accounts. Client mutations reject duplicate concurrent submissions, and failed attendance-history requests display an error instead of an empty history. Account status now says **Active/Deactivated**, separate from attendance presence. A small **Developed by Elijah Ortega** attribution appears on login, workspace footers, and printed department rosters.
-
-The CSP implementation follows the installed Next.js guide and [Next.js CSP documentation](https://nextjs.org/docs/app/guides/content-security-policy). Authentication controls were checked against [OWASP authentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html). Inline styles remain allowed for existing React style attributes; inline scripts require a fresh nonce.
-
-Before live deployment:
-
-1. Change both administrator and concierge sample passwords using **Change password**. The review confirmed that both original sample passwords still work; no real credentials were changed during testing. Use individual authorized accounts and protect the host and database files.
-2. Configure HTTPS, set `COOKIE_SECURE=true`, and set `APP_ORIGIN` to the exact public HTTPS origin. HSTS is enabled when secure cookies are enabled. Use `npm run build` and `npm start` for production, rather than the development server.
-3. Put SQLite on persistent storage, arrange protected automated backups, and test restoration. Confirm host monitoring, updates, restart behavior, and access permissions. Apply a reverse-proxy request timeout/body limit and ingress rate limiting; application throttling is per account, not a substitute for network-level protection.
-4. Run the HTTP checks against the deployed HTTPS host, then conduct a limited staff pilot covering overnight shifts, both cutoffs, leave replacement, attendance corrections, concierge access, and recovery after a restart. Hosted TLS, backups, concurrency/load capacity, and infrastructure permissions were not verified by this local review.
-
-For repeat HTTP verification against a separate test database/server:
+See [PRODUCTION-REVIEW.md](PRODUCTION-REVIEW.md) for the current findings, test evidence, live readiness blockers, and deployment steps.
 
 ```powershell
-$env:SMOKE_URL='http://127.0.0.1:3001'
-$env:SMOKE_PRODUCTION='true'
-node scripts/smoke.mjs
+npm test
+npm run build
+npm run test:runtime
+npm run db:check
 ```
 
-The script uses the existing local sample credentials and must be updated to use a protected test-credential source before running against a deployment with changed passwords. Functional mutation tests use separate SQLite test files; they do not overwrite live employee schedules or attendance.
+`test:runtime` creates a new disposable database, random test credentials, and a local production server. It never connects to Neon and refuses live hosts. The server stops when checks finish; its private fixtures remain ignored under `.local/runtime-*`. Do not run the obsolete smoke command against a live deployment.
+
+GitHub Actions now runs SQLite and PostgreSQL regression tests, a dependency audit, the production build, and isolated HTTP checks on pushes and pull requests. `db:check` is a read-only check of the configured PostgreSQL database; it exits unsuccessfully if migrations, required privileged accounts, public sample passwords, or active employee IDs need attention.
+
+## Next stages
 
 ### Planned modules
 
@@ -212,4 +202,4 @@ Phase 2: report filters, Excel/PDF/CSV exports, bulk and recurring scheduling, n
 
 Phase 3: QR attendance, biometric integration, and payroll integration, each behind a separate integration boundary.
 
-Hosted Supabase Auth/Realtime, production RLS enforcement for a future PostgreSQL port, deployment, load testing, and organizational security/privacy acceptance remain future deployment work. No Phase 2 or Phase 3 features are represented by nonfunctional buttons.
+Advanced integrations remain future work. Provider backup/recovery, production capacity and organizational security/privacy acceptance need operational verification; see the current production review. No Phase 2 or Phase 3 features are represented by nonfunctional buttons.

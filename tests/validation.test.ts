@@ -43,8 +43,26 @@ test('whole number fields reject blank, fractional, signed, exponential, and wro
     assert(inputError('integer', value, 'Minutes'));
 });
 
-test('employee IDs allow mixed letters and digits with ordinary ID separators', () => {
-  for (const value of ['IT-001', '12345', 'ONYX_01', 'IT/001'])
+test('employee IDs require exactly eight ASCII digits and preserve leading zeroes', () => {
+  for (const value of ['12345678', '00123456', '00000000'])
     assert.equal(inputError('employee-id', value, 'Employee ID'), '');
-  assert(inputError('employee-id', '<script>', 'Employee ID'));
+  for (const value of [
+    '1234567',
+    '123456789',
+    'IT-001',
+    '1234 5678',
+    '1234-5678',
+    '1234567a',
+    ' 12345678',
+    '12345678 ',
+    '１２３４５６７８',
+    '١٢٣٤٥٦٧٨',
+    '+1234567',
+    '1.234567',
+    '1e234567',
+    '<script>',
+    12345678,
+    null,
+  ])
+    assert(inputError('employee-id', value, 'Employee ID'));
 });

@@ -99,6 +99,23 @@
 .roster-search-row > .subtle-button {
   font-size: 12px;
 }
+.roster-state-notice {
+  margin: 0 20px 18px;
+  padding: 12px 14px;
+  border: 1px solid #dfba7240;
+  border-radius: 8px;
+  color: #e0cfab;
+  background: #dfba720a;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.roster-inactive-cell {
+  display: grid;
+  place-items: center;
+  min-height: 88px;
+  flex: 1;
+  color: #8d96a3;
+}
 .roster-scroll {
   overflow: auto;
   max-height: 75vh;
@@ -677,141 +694,5 @@
   .panel-title:has(+ .department-roster) .segmented button {
     font-size: 11px;
     padding: 7px 10px;
-  }
-}
-@media print {
-  .department-roster {
-    container-type: normal;
-  }
-  .roster-table .roster-title-row > th > div,
-  .roster-period-label {
-    position: static;
-    width: auto;
-    max-width: none;
-  }
-  @page {
-    size: A3 landscape;
-    margin: 10mm;
-  }
-  body:has(.department-roster-sheet) * {
-    visibility: hidden;
-  }
-  body:has(.department-roster-sheet) .department-roster-sheet,
-  body:has(.department-roster-sheet) .department-roster-sheet * {
-    visibility: visible;
-  }
-  .department-roster-sheet {
-    position: absolute;
-    inset: 0 auto auto 0;
-    width: 100%;
-    print-color-adjust: exact;
-    -webkit-print-color-adjust: exact;
-  }
-  .roster-scroll {
-    position: static;
-    overflow: visible;
-    max-height: none;
-    isolation: auto;
-    border: 0;
-  }
-  .roster-table {
-    width: 100%;
-    min-width: 0;
-    table-layout: fixed;
-  }
-  .roster-table .roster-number-col {
-    width: 20px;
-  }
-  .roster-table .roster-name-col {
-    width: 105px;
-  }
-  .roster-table .roster-date-col {
-    width: auto;
-  }
-  .roster-table th,
-  .roster-table td {
-    font-size: 9px;
-    min-width: 0;
-    max-width: none;
-    position: static !important;
-    box-shadow: none !important;
-  }
-  .roster-table .roster-sticky-name {
-    width: 105px;
-    min-width: 0;
-    max-width: 105px;
-    padding: 5px;
-  }
-  .roster-table .roster-sticky-name strong {
-    font-size: 10px;
-  }
-  .roster-table .roster-sticky-name span,
-  .roster-table .roster-sticky-name small {
-    font-size: 8px;
-  }
-  .roster-table .roster-sticky-number {
-    width: 20px;
-    min-width: 0;
-    max-width: 20px;
-  }
-  .roster-table .roster-date-row .roster-department-heading {
-    min-width: 0;
-    max-width: none;
-    width: auto;
-    font-size: 9px;
-  }
-  .roster-title-row h2 {
-    font-size: 15px;
-  }
-  .roster-table .roster-title-row > th > div {
-    padding: 10px 140px;
-  }
-  .roster-title-row span {
-    font-size: 10px;
-    max-width: 120px;
-    right: 10px;
-  }
-  .roster-table .roster-period-row th {
-    font-size: 12px;
-  }
-  .roster-table .roster-weekday-row th {
-    font-size: 9px;
-  }
-  .roster-cell-stack,
-  .roster-shift,
-  .roster-empty-cell {
-    min-height: 52px;
-  }
-  .roster-shift {
-    font-size: 8px;
-    padding: 4px 1px;
-    white-space: normal;
-  }
-  .roster-shift small {
-    font-size: 7px;
-    min-height: 0;
-  }
-  .roster-add-another {
-    display: none;
-  }
-  .roster-table tr {
-    break-inside: avoid;
-  }
-  .roster-legend,
-  .roster-sheet-notes {
-    position: static;
-    max-width: none;
-    font-size: 9px;
-    padding: 10px;
-  }
-  .roster-sheet-notes p {
-    font-size: 10px;
-  }
-  .roster-no-employees {
-    position: static;
-    max-width: none;
-  }
-  .roster-empty-cell > svg {
-    display: none;
   }
 }

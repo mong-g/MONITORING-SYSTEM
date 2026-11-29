@@ -23,6 +23,29 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  .recovery-page {
+    min-height: 100svh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+  .recovery-card {
+    width: min(100%, 540px);
+    padding: clamp(24px, 5vw, 40px);
+    display: grid;
+    gap: 22px;
+  }
+  .recovery-card h1 {
+    font-size: clamp(24px, 4vw, 32px);
+  }
+  .recovery-card p {
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .recovery-card .button-row {
+    flex-wrap: wrap;
+  }
+
   ::selection {
     background: #dfba7240;
     color: #fff9e9;

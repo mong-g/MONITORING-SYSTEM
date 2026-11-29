@@ -1,0 +1,33 @@
+name: Verify StaffConnect
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: staffconnect_test
+          POSTGRES_PASSWORD: disposable_ci_password
+          POSTGRES_DB: staffconnect_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U staffconnect_test -d staffconnect_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm audit --omit=dev
+      - run: npm test
+      - name: PostgreSQL regression tests
+        run: npm test
+        env:
+          TEST_DATABASE_URL: postgresql://staffconnect_test:disposable_ci_password@127.0.0.1:5432/staffconnect_test
+      - run: npm run build
+      - run: npm run test:runtime

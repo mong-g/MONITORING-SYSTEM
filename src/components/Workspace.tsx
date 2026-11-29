@@ -1,6 +1,6 @@
 'use client';
 import ValidatedForm from './ValidatedForm';
-import { readApiResponse } from '@/lib/client-api';
+import { fetchWithTimeout, readApiResponse } from '@/lib/client-api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Brand from './Brand';
@@ -195,20 +195,30 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
     monitor = ['monitor', 'it'].includes(user.role),
     it = user.role === 'it';
   const selectedRef = useRef(selected);
+  const clockAnchor = useRef({
+    serverMs: Date.parse(initial.server_time),
+    measuredAt: performance.now(),
+  });
   selectedRef.current = selected;
   const requestId = useRef(0);
   const mutationPending = useRef(false);
   const refresh = useCallback(async () => {
     const id = ++requestId.current;
     try {
-      const r = await fetch(`/api/data?date=${selectedRef.current}`, { cache: 'no-store' });
+      const requestedDate = selectedRef.current;
+      const r = await fetchWithTimeout(`/api/data?date=${requestedDate}`, { cache: 'no-store' });
       if (r.status === 401) {
         window.location.href = '/login';
         return;
       }
       const next = await readApiResponse(r, true);
-      if (id === requestId.current) {
+      if (id === requestId.current && requestedDate === selectedRef.current) {
         setData(next);
+        clockAnchor.current = {
+          serverMs: Date.parse(next.server_time),
+          measuredAt: performance.now(),
+        };
+        setNow(next.server_time);
         setLastSync(next.server_time);
         setSyncError('');
         setConnected(true);
@@ -230,7 +240,10 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
     };
     document.addEventListener('visibilitychange', update);
     window.addEventListener('online', update);
-    const timer = setInterval(() => setNow(new Date().toISOString()), 1000);
+    const timer = setInterval(() => {
+      const { serverMs, measuredAt } = clockAnchor.current;
+      setNow(new Date(serverMs + performance.now() - measuredAt).toISOString());
+    }, 1000);
     const backup = setInterval(update, 15000);
     return () => {
       document.removeEventListener('visibilitychange', update);
@@ -250,8 +263,13 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
     setPage(0);
   }, [view, initial.department_filter]);
   useEffect(() => {
-    if (view === 'dashboard') setSelected(today());
-  }, [view]);
+    if (view === 'dashboard') setSelected(initial.today);
+  }, [view, initial.today]);
+  useEffect(() => {
+    const serverDay = today(new Date(now));
+    if (view === 'dashboard' && selected === data.today && serverDay !== data.today)
+      setSelected(serverDay);
+  }, [view, selected, data.today, now]);
   useEffect(() => {
     if (toast) {
       const timer = setTimeout(() => setToast(''), 5500);
@@ -267,6 +285,11 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
       action: 'schedule.delete',
       payload: { id: row.id },
     });
+  }
+  function closeModal() {
+    if (mutationPending.current) return;
+    setModal(null);
+    setError('');
   }
   function removeLeave(row: Row) {
     setModal({
@@ -288,7 +311,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
     setBusy(true);
     setError('');
     try {
-      const r = await fetch('/api/action', {
+      const r = await fetchWithTimeout('/api/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: name, data: payload }),
@@ -316,7 +339,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
     setError('');
     setBusy(true);
     try {
-      const r = await fetch('/api/auth/' + path, {
+      const r = await fetchWithTimeout('/api/auth/' + path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -356,6 +379,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
   const onDuty = rows.filter((r) => r.availability === 'Currently On Duty').length,
     present = rows.filter((r) => r.shifts.some((s: Row) => s.status === 'Present')).length,
     scheduled = rows.filter((r) => r.shifts.some((s: Row) => s.type !== 'day_off')).length;
+  useEffect(() => {
+    setPage((current) => Math.min(current, Math.max(0, Math.ceil(filtered.length / 8) - 1)));
+  }, [filtered.length]);
   const metrics = [
     { label: 'Active employees', count: rows.length, icon: Users, color: 'gold', filter: '' },
     {
@@ -399,7 +425,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
   useEffect(() => {
     if (!admin || view !== 'settings') return;
     let cancelled = false;
-    fetch('/api/storage', { cache: 'no-store' })
+    fetchWithTimeout('/api/storage', { cache: 'no-store' })
       .then((r) => readApiResponse(r, true))
       .then((value) => {
         if (!cancelled) setStorage(value);
@@ -416,8 +442,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
       let cancelled = false;
       Promise.all(
         Array.from({ length: 14 }, (_, i) =>
-          fetch('/api/data?date=' + addDays(today(), -i), { cache: 'no-store' }).then((r) =>
-            readApiResponse(r, true),
+          fetchWithTimeout('/api/data?date=' + addDays(data.today, -i), { cache: 'no-store' }).then(
+            (r) => readApiResponse(r, true),
           ),
         ),
       )
@@ -445,7 +471,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
         cancelled = true;
       };
     }
-  }, [employee, view, lastSync.slice(0, 16)]);
+  }, [employee, view, data.today, lastSync.slice(0, 16)]);
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobile ? 'is-open' : ''}`}>
@@ -653,7 +679,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   <h2>
                     {current ? (
                       <>
-                        {onDuty} people on duty. <span>Every shift accounted for.</span>
+                        {onDuty} {onDuty === 1 ? 'person' : 'people'} on duty.{' '}
+                        <span>Every shift accounted for.</span>
                       </>
                     ) : (
                       'A clear view of the day.'
@@ -787,7 +814,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                         <ChevronRight size={16} />
                       </button>
                     </div>
-                    <button className="subtle-button" onClick={() => setSelected(today())}>
+                    <button className="subtle-button" onClick={() => setSelected(data.today)}>
                       Today
                     </button>
                     <span className="last-sync">Synced {time(lastSync)}</span>
@@ -1407,7 +1434,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                       <ChevronRight size={17} />
                     </button>
                   </div>
-                  <button className="subtle-button" onClick={() => setSelected(today())}>
+                  <button className="subtle-button" onClick={() => setSelected(data.today)}>
                     Today
                   </button>
                 </div>
@@ -2035,6 +2062,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             setError('');
           }}
           wide={['employee', 'schedule', 'adminLeave', 'detail', 'adjust'].includes(modal.kind)}
+          busy={busy}
         >
           {error && (
             <div className="error modal-error" role="alert">
@@ -2135,9 +2163,13 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                     data-input-rule="employee-id"
                     data-field-label="Employee ID"
                     defaultValue={modal.row?.code}
-                    maxLength={40}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]{8}"
+                    minLength={8}
+                    maxLength={8}
                     required
-                    placeholder="Enter a unique employee ID"
+                    placeholder="8-digit employee ID"
                   />
                 </Field>
                 <Field label="Date hired">
@@ -2229,7 +2261,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 attendance and schedules.
               </p>
               <div className="form-actions">
-                <button type="button" className="secondary" onClick={() => setModal(null)}>
+                <button type="button" className="secondary" disabled={busy} onClick={closeModal}>
                   Cancel
                 </button>
                 <button className="primary" disabled={busy}>
@@ -2272,7 +2304,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               </Field>
               <p className="form-note">Departments with active employees cannot be deactivated.</p>
               <div className="form-actions">
-                <button type="button" className="secondary" onClick={() => setModal(null)}>
+                <button type="button" className="secondary" disabled={busy} onClick={closeModal}>
                   Cancel
                 </button>
                 <button className="primary" disabled={busy}>
@@ -2363,7 +2395,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 reason. Concierge users see approved leave status only.
               </p>
               <div className="form-actions">
-                <button type="button" className="secondary" onClick={() => setModal(null)}>
+                <button type="button" className="secondary" disabled={busy} onClick={closeModal}>
                   Cancel
                 </button>
                 <button className="primary" disabled={busy}>
@@ -2402,7 +2434,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 />
               </Field>
               <div className="form-actions">
-                <button type="button" className="secondary" onClick={() => setModal(null)}>
+                <button type="button" className="secondary" disabled={busy} onClick={closeModal}>
                   Go back
                 </button>
                 <button className="primary" disabled={busy}>
@@ -2470,7 +2502,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 overrides this. Every correction is retained in the audit trail.
               </p>
               <div className="form-actions">
-                <button type="button" className="secondary" onClick={() => setModal(null)}>
+                <button type="button" className="secondary" disabled={busy} onClick={closeModal}>
                   Cancel
                 </button>
                 <button className="primary" disabled={busy}>
@@ -2507,7 +2539,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               </Field>
               <p className="form-note">Existing sessions on other devices will be revoked.</p>
               <div className="form-actions">
-                <button type="button" className="secondary" onClick={() => setModal(null)}>
+                <button type="button" className="secondary" disabled={busy} onClick={closeModal}>
                   Cancel
                 </button>
                 <button className="primary" disabled={busy}>
@@ -2526,7 +2558,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               <p className="form-note">
                 Only IT can change this password. Share it securely with the account holder.
               </p>
-              <button className="primary" onClick={() => setModal(null)}>
+              <button className="primary" disabled={busy} onClick={closeModal}>
                 Done
               </button>
             </div>
@@ -2535,7 +2567,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             <div className="form-body">
               <p>{modal.description}</p>
               <div className="form-actions">
-                <button className="secondary" onClick={() => setModal(null)}>
+                <button className="secondary" disabled={busy} onClick={closeModal}>
                   Go back
                 </button>
                 <button
