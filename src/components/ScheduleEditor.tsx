@@ -39,18 +39,35 @@ export default function ScheduleEditor({
     end_time: clock(row?.ends_at, '15:00'),
     break_minutes: String(row?.break_minutes ?? 60),
     type: row?.type || 'work',
-    state: row?.state === 'cancelled' ? 'draft' : row?.state || 'published',
     remarks: row?.remarks || '',
     acknowledge_leave: false,
   }));
-  const [template, setTemplate] = useState('');
+  const [template, setTemplate] = useState(() =>
+    row?.type === 'day_off'
+      ? 'off'
+      : templates.find(
+          (t) =>
+            t.name === (row?.name || 'Morning Shift') &&
+            t.start_time === clock(row?.starts_at) &&
+            t.end_time === clock(row?.ends_at, '15:00'),
+        )?.id || '',
+  );
   const set = (key: string, value: string | boolean) => setDraft((d) => ({ ...d, [key]: value }));
+  const setCustomTime = (key: 'start_time' | 'end_time', value: string) => {
+    setTemplate('');
+    set(key, value);
+  };
   return (
     <ValidatedForm
       className="form-body"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave({ ...draft, id: row?.id });
+        onSave({
+          ...draft,
+          ...Object.fromEntries(new FormData(e.currentTarget)),
+          id: row?.id,
+          state: 'published',
+        });
       }}
     >
       <div className="roster-presets" role="group" aria-label="Quick shift assignment">
@@ -61,7 +78,13 @@ export default function ScheduleEditor({
             className={`roster-shift ${p.color}`}
             disabled={busy}
             onClick={() => {
-              setTemplate('');
+              setTemplate(
+                p.type === 'day_off'
+                  ? 'off'
+                  : templates.find(
+                      (t) => t.name === p.name && t.start_time === p.start && t.end_time === p.end,
+                    )?.id || '',
+              );
               setDraft((d) => ({
                 ...d,
                 name: p.name,
@@ -131,8 +154,31 @@ export default function ScheduleEditor({
           <select
             value={template}
             onChange={(e) => {
-              setTemplate(e.target.value);
-              const t = templates.find((t) => t.id === e.target.value);
+              const selected = e.target.value;
+              setTemplate(selected);
+              if (selected === '') {
+                setDraft((d) => ({
+                  ...d,
+                  name: 'Custom Shift',
+                  type: d.type === 'day_off' ? 'work' : d.type,
+                  ...(d.type === 'day_off'
+                    ? { start_time: '06:00', end_time: '15:00', break_minutes: '60' }
+                    : {}),
+                }));
+                return;
+              }
+              if (selected === 'off') {
+                setDraft((d) => ({
+                  ...d,
+                  name: 'Day Off',
+                  type: 'day_off',
+                  start_time: '00:00',
+                  end_time: '00:00',
+                  break_minutes: '0',
+                }));
+                return;
+              }
+              const t = templates.find((t) => t.id === selected);
               if (t)
                 setDraft((d) => ({
                   ...d,
@@ -144,7 +190,8 @@ export default function ScheduleEditor({
                 }));
             }}
           >
-            <option value="">Custom / quick shift</option>
+            <option value="">Custom Shift</option>
+            <option value="off">OFF</option>
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name} · {t.start_time} – {t.end_time}
@@ -168,7 +215,8 @@ export default function ScheduleEditor({
             name="start_time"
             type="time"
             value={draft.start_time}
-            onChange={(e) => set('start_time', e.target.value)}
+            onInput={(e) => setCustomTime('start_time', e.currentTarget.value)}
+            onChange={(e) => setCustomTime('start_time', e.target.value)}
             disabled={draft.type === 'day_off'}
             required={draft.type !== 'day_off'}
           />
@@ -179,7 +227,8 @@ export default function ScheduleEditor({
             name="end_time"
             type="time"
             value={draft.end_time}
-            onChange={(e) => set('end_time', e.target.value)}
+            onInput={(e) => setCustomTime('end_time', e.currentTarget.value)}
+            onChange={(e) => setCustomTime('end_time', e.target.value)}
             disabled={draft.type === 'day_off'}
             required={draft.type !== 'day_off'}
           />
@@ -191,6 +240,8 @@ export default function ScheduleEditor({
             value={draft.type}
             onChange={(e) => {
               const type = e.target.value;
+              if (type === 'day_off') setTemplate('off');
+              else if (draft.type === 'day_off') setTemplate('');
               setDraft((d) => ({
                 ...d,
                 type,
@@ -229,13 +280,6 @@ export default function ScheduleEditor({
             disabled={draft.type === 'day_off'}
             required
           />
-        </label>
-        <label>
-          Publication status
-          <select name="state" value={draft.state} onChange={(e) => set('state', e.target.value)}>
-            <option value="published">Published</option>
-            <option value="draft">Draft — administrators only</option>
-          </select>
         </label>
       </div>
       <label>

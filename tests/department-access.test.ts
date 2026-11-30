@@ -8,14 +8,14 @@ const { mutate, snapshot } = await import('../src/lib/service.ts');
 const { login, changePassword } = await import('../src/lib/accounts.ts');
 let credentials: any[] = [];
 
-test('department provisioning creates two editors, IT security and six monitors with unique private temporary credentials', async () => {
+test('department provisioning creates three editors, IT security and six monitors with unique private temporary credentials', async () => {
   const result = await provisionDepartmentAccounts(async (items) => {
     credentials = items;
   });
-  assert.equal(result.created.length, 9);
-  assert.equal(new Set(credentials.map((a) => a.password)).size, 9);
+  assert.equal(result.created.length, 10);
+  assert.equal(new Set(credentials.map((a) => a.password)).size, 10);
   const users = await all('SELECT * FROM users');
-  assert.equal(users.filter((a) => a.role === 'admin').length, 1);
+  assert.equal(users.filter((a) => a.role === 'admin').length, 2);
   assert.equal(users.filter((a) => a.role === 'concierge').length, 1);
   assert.equal(users.filter((a) => a.role === 'monitor').length, 6);
   for (const u of users) {
@@ -24,18 +24,53 @@ test('department provisioning creates two editors, IT security and six monitors 
     assert.equal(u.employee_id, null);
   }
   assert.equal((await one('SELECT count(*) n FROM employees')).n, 0);
-  assert.equal((await one('SELECT count(*) n FROM departments')).n, 9);
+  assert.equal((await one('SELECT count(*) n FROM departments')).n, 10);
   assert(!JSON.stringify(await all('SELECT * FROM audit_logs')).includes(credentials[0].password));
   const hashes = users.map((u) => u.password_hash);
   const again = await provisionDepartmentAccounts(async (items) => {
     assert.equal(items.length, 0);
   });
   assert.equal(again.created.length, 0);
-  assert.equal(again.existing.length, 9);
+  assert.equal(again.existing.length, 10);
   assert.deepEqual(
     (await all('SELECT password_hash FROM users')).map((u) => u.password_hash),
     hashes,
   );
+});
+
+test('Marketing has Admin employee and schedule permissions while security controls remain IT-only', async () => {
+  const marketing = await one("SELECT * FROM users WHERE email='marketing@onyx'");
+  assert.equal(marketing.role, 'admin');
+  const department = await one("SELECT id FROM departments WHERE name='MARKETING'");
+  await mutate(marketing, 'employee.save', {
+    code: '00887766',
+    first_name: 'Marketing',
+    last_name: 'Tester',
+    email: 'marketing.tester@example.test',
+    department_id: department.id,
+    position: 'Staff',
+    hired_on: '2026-01-01',
+  });
+  const employee = await one("SELECT id FROM employees WHERE code='00887766'");
+  await mutate(marketing, 'schedule.save', {
+    employee_id: employee.id,
+    work_date: '2026-11-30',
+    start_time: '08:00',
+    end_time: '17:00',
+    state: 'published',
+  });
+  const schedule = await one('SELECT id FROM schedules WHERE employee_id=?', employee.id);
+  assert(
+    (await snapshot(marketing, '2026-11-30')).schedules.some((s: any) => s.id === schedule.id),
+  );
+  await mutate(marketing, 'employee.delete', { id: employee.id });
+  assert.equal((await one('SELECT active FROM employees WHERE id=?', employee.id)).active, 0);
+  await mutate(marketing, 'employee.restore', { id: employee.id });
+  for (const action of ['account.password.set', 'account.login.set', 'department.delete'])
+    await assert.rejects(
+      mutate(marketing, action, { id: department.id }),
+      (error: any) => error.status === 403,
+    );
 });
 
 test('Concierge can create employees and create, edit, publish and remove schedules', async () => {
@@ -183,5 +218,5 @@ test('staged provisioning keeps monitoring logins disabled until the new deploym
     if (account.role === 'monitor')
       await assert.rejects(login(account.email, account.password), /incorrect/);
   }
-  assert.equal(staged.length, 9);
+  assert.equal(staged.length, 10);
 });

@@ -12,6 +12,7 @@ export const DEPARTMENT_ACCOUNTS = [
   { email: 'slotmachine@onyx', name: 'SLOT MACHINE TECHNICIAN', role: 'monitor' },
   { email: 'canteen@onyx', name: 'CANTEEN', role: 'monitor' },
   { email: 'treasury@onyx', name: 'TREASURY', role: 'monitor' },
+  { email: 'marketing@onyx', name: 'MARKETING', role: 'admin' },
 ] as const;
 
 export type AccountCredential = { email: string; name: string; role: string; password: string };

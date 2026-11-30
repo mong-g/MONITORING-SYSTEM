@@ -301,7 +301,7 @@ export default function DepartmentRoster({
         className="roster-scroll"
         tabIndex={0}
         role="region"
-        aria-label={`${department?.name || 'Department'} working schedule, scroll to see all dates`}
+        aria-label={`${department?.name || 'Department'} working schedule, full cutoff`}
       >
         <div className="department-roster-sheet">
           <table className="roster-table">
@@ -394,6 +394,17 @@ export default function DepartmentRoster({
                     );
                     return (
                       <td key={date} className="roster-assignment">
+                        <time
+                          dateTime={date}
+                          className={`roster-cell-date${date === data.today ? ' roster-today' : ''}`}
+                        >
+                          {new Intl.DateTimeFormat('en-PH', {
+                            timeZone: 'Asia/Manila',
+                            weekday: 'short',
+                            month: 'short',
+                            day: 'numeric',
+                          }).format(new Date(date + 'T12:00:00+08:00'))}
+                        </time>
                         <div className="roster-cell-stack">
                           {shifts.map((s) => (
                             <button

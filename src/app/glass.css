@@ -595,6 +595,9 @@
     background: #ffffff05;
     color: #98a2af;
   }
+  .roster-assignment-actions {
+    background: #1b2229;
+  }
   .roster-assignment-actions button {
     background: #ffffff05;
     color: #c9cbd1;

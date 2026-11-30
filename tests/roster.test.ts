@@ -89,7 +89,7 @@ test('roster shift presets display the supplied format, including overnight duty
     assert.equal(rosterLabel(s), p.label);
     assert.equal(rosterColor(s), p.color);
     if (p.color === 'night')
-      assert.equal(s.ends_at, shiftBounds('2026-11-26', '22:00', '07:00').ends_at);
+      assert.equal(s.ends_at, shiftBounds('2026-11-26', '21:00', '06:00').ends_at);
   }
 });
 test('office quick shift is 08:00–17:00 with an editable one-hour break', () => {

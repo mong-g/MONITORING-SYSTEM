@@ -9,6 +9,7 @@ export const DEFAULT_DEPARTMENTS = [
   'SLOT MACHINE TECHNICIAN',
   'CANTEEN',
   'TREASURY',
+  'MARKETING',
 ] as const;
 
 export const DEFAULT_LEAVE_TYPES = [
@@ -23,8 +24,8 @@ export const DEFAULT_LEAVE_TYPES = [
 ] as const;
 
 export const DEFAULT_SHIFTS = [
-  ['Morning Shift', '06:00', '14:00'],
-  ['Afternoon Shift', '14:00', '22:00'],
-  ['Night Shift', '22:00', '06:00'],
+  ['Morning Shift', '06:00', '15:00'],
+  ['Afternoon Shift', '13:00', '22:00'],
+  ['Night Shift', '21:00', '06:00'],
   ['Office Shift', '08:00', '17:00'],
 ] as const;
