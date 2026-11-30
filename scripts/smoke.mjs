@@ -54,6 +54,7 @@ assert.equal(loginPage.headers.get('x-content-type-options'), 'nosniff');
 assert.equal(loginPage.headers.get('x-powered-by'), null);
 assert.notEqual(policy, (await request('/login')).headers.get('content-security-policy'));
 assert.equal((await request('/api/data')).status, 401);
+assert.equal((await request('/print/schedule?department=missing&date=2026-11-30')).status, 303);
 assert.equal(
   (await post('/api/auth/login', { email: 'x', password: 'x' }, null, 'https://other.example'))
     .status,
@@ -103,6 +104,35 @@ const staffCreated = await post(
 assert.equal(staffCreated.status, 200);
 assert.equal((await staffCreated.json()).temporary_password, undefined);
 assert.equal((await data(it)).accounts.length, itData.accounts.length);
+const printQuery = new URLSearchParams({
+  department: adminData.departments.find((d) => d.name === 'IT').id,
+  date: adminData.selected,
+});
+for (const cookie of [admin, concierge, monitor]) {
+  const printed = await request('/print/schedule?' + printQuery, { headers: { Cookie: cookie } });
+  assert.equal(printed.status, 200);
+  assert.match(printed.headers.get('content-type'), /text\/html/);
+  assert.match(printed.headers.get('cache-control'), /no-store/);
+  const html = await printed.text();
+  assert(html.includes('Print / Save PDF'));
+  assert(!html.includes('_next/'));
+  assert(!html.includes('setInterval'));
+  assert(!html.includes('employee@runtime.test'));
+  const nonce = printed.headers.get('content-security-policy').match(/'nonce-([^']+)'/)[1];
+  assert(html.includes('nonce="' + nonce + '"'));
+}
+assert.equal(
+  (await request('/print/schedule?department=x&date=bad', { headers: { Cookie: admin } })).status,
+  400,
+);
+assert.equal(
+  (
+    await request('/print/schedule?department=missing&date=2026-11-30', {
+      headers: { Cookie: admin },
+    })
+  ).status,
+  404,
+);
 const shift = adminData.schedules.find((s) => s.name === 'Runtime Test Shift');
 assert(shift);
 const absent = {
@@ -152,5 +182,5 @@ await Promise.all(
 );
 assert.equal((await request('/api/data', { headers: { Cookie: admin } })).status, 401);
 console.log(
-  'Runtime checks passed: four department roles, staff-only employee creation, blocked employee login, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
+  'Runtime checks passed: four department roles, staff-only employee creation, blocked employee login, static print previews, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
 );

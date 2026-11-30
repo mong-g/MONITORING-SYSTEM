@@ -1375,12 +1375,11 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                           Delete department
                         </button>
                       )}
-                      <div className="department-people">
-                        {es.slice(0, 5).map((e: Row) => (
-                          <Avatar key={e.id} row={e} />
-                        ))}
-                        {!es.length && <small>No employees assigned yet.</small>}
-                      </div>
+                      {!es.length && (
+                        <div className="department-people">
+                          <small>No employees assigned yet.</small>
+                        </div>
+                      )}
                       <div className="department-card-footer">
                         <span className="text-green">
                           {

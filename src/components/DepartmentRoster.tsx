@@ -203,7 +203,11 @@ export default function DepartmentRoster({
         )}
         <button
           className="secondary"
-          onClick={() => window.print()}
+          onClick={() => {
+            const query = new URLSearchParams({ department: departmentId, date: cutoffStart });
+            if (search) query.set('search', search);
+            window.open(`/print/schedule?${query}`, '_blank', 'noopener,noreferrer');
+          }}
           disabled={loading || busy || !department}
         >
           <Printer size={16} />
