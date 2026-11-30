@@ -169,12 +169,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
         ...attendanceState(effective, a, onLeave(e.id, effective), now, grace),
       };
     });
-    const presentShift = shifts.find((s) => s.status === 'Present');
-    const status = ['Absent', 'On Leave', 'Day Off'].includes(state.status)
-      ? state.status
-      : presentShift
-        ? 'Present'
-        : state.status;
+    // Match the row to its displayed shift. Daily presence remains in the shifts history.
     return {
       ...e,
       schedule: effective ? safeSchedule(effective) : null,
@@ -189,13 +184,6 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
           }
         : null,
       ...state,
-      status,
-      presence_source:
-        status === 'Present'
-          ? state.status === 'Present'
-            ? state.presence_source
-            : presentShift?.presence_source || null
-          : null,
       availability: selected === today(now) ? state.availability : 'Historical record',
       shifts,
     };

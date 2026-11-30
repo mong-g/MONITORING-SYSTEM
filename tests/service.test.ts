@@ -1116,7 +1116,81 @@ test('a completed morning shift does not mask an upcoming second shift', async (
   const r = (await snapshot(monitor, '2026-11-24', now)).rows.find(
     (r: any) => r.id === e.employee_id,
   );
-  assert.equal(r.status, 'Present');
+  assert.equal(r.status, 'Upcoming Shift');
   assert.equal(r.availability, 'Not Yet On Duty');
+  assert.equal(r.presence_source, null);
+  assert(r.shifts.some((shift: any) => shift.status === 'Present'));
   assert.equal(r.schedule.starts_at, shiftBounds('2026-11-24', '14:00', '22:00').starts_at);
+});
+
+test('completed overnight presence never marks the next night shift as already present', async () => {
+  const e = await employee();
+  await schedule(e, { work_date: '2026-11-23', start_time: '21:00', end_time: '06:00' });
+  await schedule(e, { work_date: '2026-11-24', start_time: '21:00', end_time: '06:00' });
+  for (const actor of [admin, monitor]) {
+    for (const [at, workDate, status, availability] of [
+      ['2026-11-23T21:59:59Z', '2026-11-23', 'Present', 'Currently On Duty'],
+      ['2026-11-23T22:00:00Z', '2026-11-24', 'Upcoming Shift', 'Not Yet On Duty'],
+      ['2026-11-24T04:00:00Z', '2026-11-24', 'Upcoming Shift', 'Not Yet On Duty'],
+      ['2026-11-24T12:59:59Z', '2026-11-24', 'Upcoming Shift', 'Not Yet On Duty'],
+      ['2026-11-24T13:00:00Z', '2026-11-24', 'Present', 'Currently On Duty'],
+    ]) {
+      const row = (await snapshot(actor, '2026-11-24', new Date(at))).rows.find(
+        (row: any) => row.id === e.employee_id,
+      );
+      assert.equal(row.schedule.work_date, workDate);
+      assert.equal(row.status, status);
+      assert.equal(row.availability, availability);
+      assert.equal(row.presence_source, status === 'Present' ? 'schedule' : null);
+      assert(
+        row.shifts.some(
+          (shift: any) => shift.work_date === '2026-11-23' && shift.status === 'Present',
+        ),
+      );
+    }
+  }
+});
+
+test('November 30 night starts that evening and the next morning uses its own assignment', async () => {
+  const e = await employee();
+  await schedule(e, { work_date: '2026-11-30', start_time: '21:00', end_time: '06:00' });
+  await schedule(e, { work_date: '2026-12-01', start_time: '08:00', end_time: '17:00' });
+  const night = await one(
+    'SELECT * FROM schedules WHERE employee_id=? AND work_date=?',
+    e.employee_id,
+    '2026-11-30',
+  );
+  assert.equal(night.starts_at, '2026-11-30T13:00:00.000Z');
+  assert.equal(night.ends_at, '2026-11-30T22:00:00.000Z');
+  for (const [at, selected, workDate, status, availability] of [
+    ['2026-11-30T12:59:59Z', '2026-11-30', '2026-11-30', 'Upcoming Shift', 'Not Yet On Duty'],
+    ['2026-11-30T13:00:00Z', '2026-11-30', '2026-11-30', 'Present', 'Currently On Duty'],
+    ['2026-11-30T21:59:59Z', '2026-12-01', '2026-11-30', 'Present', 'Currently On Duty'],
+    ['2026-11-30T22:00:00Z', '2026-12-01', '2026-12-01', 'Upcoming Shift', 'Not Yet On Duty'],
+    ['2026-12-01T00:00:00Z', '2026-12-01', '2026-12-01', 'Present', 'Currently On Duty'],
+  ]) {
+    const row = (await snapshot(monitor, selected, new Date(at))).rows.find(
+      (r: any) => r.id === e.employee_id,
+    );
+    assert.equal(row.schedule.work_date, workDate);
+    assert.equal(row.status, status);
+    assert.equal(row.availability, availability);
+    assert.equal(row.attendance, null);
+  }
+  await mutate(
+    admin,
+    'attendance.adjust',
+    {
+      schedule_id: night.id,
+      confirmation: 'absent',
+      reason: 'Absence applies to this night assignment only.',
+    },
+    new Date('2026-11-30T13:00:00Z'),
+  );
+  const morning = (
+    await snapshot(monitor, '2026-12-01', new Date('2026-12-01T00:00:00Z'))
+  ).rows.find((r: any) => r.id === e.employee_id);
+  assert.equal(morning.status, 'Present');
+  assert.equal(morning.attendance, null);
+  assert(morning.shifts.some((s: any) => s.work_date === '2026-11-30' && s.status === 'Absent'));
 });
