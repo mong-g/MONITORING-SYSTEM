@@ -1,7 +1,13 @@
 import { currentUser } from '@/lib/auth';
 import { snapshot } from '@/lib/service';
 import { companyCutoff } from '@/lib/roster';
-import { renderPrintSchedule } from '@/lib/print-schedule';
+import {
+  renderPrintSchedule,
+  renderScheduleCoverageError,
+  scheduleFileName,
+} from '@/lib/print-schedule';
+import { scheduleCoverageIssues } from '@/lib/schedule-coverage';
+import { renderSchedulePdf } from '@/lib/schedule-pdf';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,8 +32,36 @@ export async function GET(request: Request) {
       return new Response('Choose a valid department and cutoff date.', { status: 400 });
     }
     const data = await snapshot(user, cutoff.start);
-    if (!data.departments.some((d: Record<string, unknown>) => d.id === department))
-      return new Response('Department not found.', { status: 404 });
+    const selectedDepartment = data.departments.find(
+      (d: Record<string, unknown>) => d.id === department,
+    );
+    if (!selectedDepartment) return new Response('Department not found.', { status: 404 });
+    const issues = scheduleCoverageIssues(data, department, cutoff.start);
+    if (query.get('format') === 'check')
+      return Response.json(
+        { ok: !issues.length, issues },
+        { status: issues.length ? 409 : 200, headers: { 'Cache-Control': 'private, no-store' } },
+      );
+    if (issues.length)
+      return new Response(renderScheduleCoverageError(selectedDepartment.name, user.role, issues), {
+        status: 409,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'private, no-store',
+          'Referrer-Policy': 'no-referrer',
+        },
+      });
+    if (query.get('format') === 'pdf') {
+      const pdf = await renderSchedulePdf(data, department, cutoff.start, search);
+      return new Response(new Uint8Array(pdf), {
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${scheduleFileName(selectedDepartment.name)}"`,
+          'Cache-Control': 'private, no-store, max-age=0',
+          'Referrer-Policy': 'no-referrer',
+        },
+      });
+    }
     return new Response(
       renderPrintSchedule(
         data,

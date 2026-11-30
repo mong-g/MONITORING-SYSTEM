@@ -28,8 +28,8 @@ const post = (path, data, cookie, origin = base) =>
     },
     body: JSON.stringify(data),
   });
-async function signIn(role) {
-  const entry = credentials.find((c) => c.role === role);
+async function signIn(role, email) {
+  const entry = credentials.find((c) => c.role === role && (!email || c.email === email));
   assert(entry, `Fixture account missing for ${role}.`);
   const response = await post('/api/auth/login', { email: entry.email, password: entry.password });
   assert.equal(response.status, 200, `Test ${role} login failed.`);
@@ -63,7 +63,8 @@ assert.equal(
 const admin = await signIn('admin'),
   concierge = await signIn('concierge'),
   monitor = await signIn('monitor'),
-  it = await signIn('it');
+  it = await signIn('it'),
+  marketing = await signIn('admin', 'marketing@onyx');
 assert.equal(
   (await post('/api/auth/login', { email: 'employee@runtime.test', password: 'not-a-login' }))
     .status,
@@ -108,19 +109,103 @@ const printQuery = new URLSearchParams({
   department: adminData.departments.find((d) => d.name === 'IT').id,
   date: adminData.selected,
 });
-for (const cookie of [admin, concierge, monitor]) {
+for (const cookie of [admin, concierge, marketing, monitor]) {
   const printed = await request('/print/schedule?' + printQuery, { headers: { Cookie: cookie } });
   assert.equal(printed.status, 200);
   assert.match(printed.headers.get('content-type'), /text\/html/);
   assert.match(printed.headers.get('cache-control'), /no-store/);
   const html = await printed.text();
-  assert(html.includes('Print / Save PDF'));
+  assert(html.includes('>Print</button>'));
+  assert(html.includes('format=pdf">Save PDF</a>'));
+  assert(!html.includes('>Draft<'));
   assert(!html.includes('_next/'));
   assert(!html.includes('setInterval'));
   assert(!html.includes('employee@runtime.test'));
   const nonce = printed.headers.get('content-security-policy').match(/'nonce-([^']+)'/)[1];
   assert(html.includes('nonce="' + nonce + '"'));
+  const pdfResponse = await request('/print/schedule?' + printQuery + '&format=pdf', {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(pdfResponse.status, 200);
+  assert.equal(pdfResponse.headers.get('content-type'), 'application/pdf');
+  assert.equal(
+    pdfResponse.headers.get('content-disposition'),
+    'attachment; filename="it-schedule.pdf"',
+  );
+  assert.match(pdfResponse.headers.get('cache-control'), /no-store/);
+  assert.equal(
+    Buffer.from(await pdfResponse.arrayBuffer())
+      .subarray(0, 5)
+      .toString(),
+    '%PDF-',
+  );
+  const checked = await request('/print/schedule?' + printQuery + '&format=check', {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(checked.status, 200);
+  assert.deepEqual(await checked.json(), { ok: true, issues: [] });
 }
+const coverageShift = adminData.schedules.find((s) => s.name === 'Runtime Coverage mid');
+assert(coverageShift);
+assert.equal(
+  (await post('/api/action', { action: 'schedule.delete', data: { id: coverageShift.id } }, admin))
+    .status,
+  200,
+);
+for (const cookie of [admin, concierge, marketing, monitor]) {
+  for (const format of ['', '&format=pdf']) {
+    const blocked = await request('/print/schedule?' + printQuery + format, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(blocked.status, 409);
+    assert.match(blocked.headers.get('content-type'), /text\/html/);
+    assert.equal(blocked.headers.get('content-disposition'), null);
+    const html = await blocked.text();
+    assert(html.includes('Cannot print or save this schedule'));
+    assert(html.includes(coverageShift.work_date));
+    assert(html.includes('Mid shift (1300H - 2200H)'));
+    assert(!html.includes('id="print-schedule"'));
+    assert(!html.includes('employee@runtime.test'));
+  }
+  const checked = await request('/print/schedule?' + printQuery + '&format=check&search=Nobody', {
+    headers: { Cookie: cookie },
+  });
+  assert.equal(checked.status, 409);
+  const result = await checked.json();
+  assert.equal(result.ok, false);
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.issues[0].date, coverageShift.work_date);
+  assert.deepEqual(
+    result.issues[0].missing.map((s) => s.key),
+    ['mid'],
+  );
+}
+assert.equal(
+  (
+    await post(
+      '/api/action',
+      {
+        action: 'schedule.save',
+        data: {
+          id: coverageShift.id,
+          employee_id: coverageShift.employee_id,
+          work_date: coverageShift.work_date,
+          name: coverageShift.name,
+          start_time: '13:00',
+          end_time: '22:00',
+          state: 'published',
+          type: 'work',
+        },
+      },
+      concierge,
+    )
+  ).status,
+  200,
+);
+assert.equal(
+  (await request('/print/schedule?' + printQuery, { headers: { Cookie: admin } })).status,
+  200,
+);
 assert.equal(
   (await request('/print/schedule?department=x&date=bad', { headers: { Cookie: admin } })).status,
   400,
@@ -182,5 +267,5 @@ await Promise.all(
 );
 assert.equal((await request('/api/data', { headers: { Cookie: admin } })).status, 401);
 console.log(
-  'Runtime checks passed: four department roles, staff-only employee creation, blocked employee login, static print previews, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
+  'Runtime checks passed: department roles including Marketing, staff-only employee creation, blocked employee login, print/PDF coverage checks, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
 );

@@ -1,7 +1,10 @@
 'use client';
 import ValidatedForm from './ValidatedForm';
 import Watermark from './Watermark';
-import { useEffect, useMemo, useState } from 'react';
+import Modal from './Modal';
+import { fetchWithTimeout } from '@/lib/client-api';
+import type { CoverageIssue } from '@/lib/schedule-coverage';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   ChevronLeft,
@@ -14,7 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { addDays, shiftBounds, type Row } from '@/lib/domain';
+import { shiftBounds, type Row } from '@/lib/domain';
 import {
   ROSTER_PRESETS,
   companyCutoff,
@@ -62,12 +65,27 @@ export default function DepartmentRoster({
   );
   const [search, setSearch] = useState(''),
     [editHeading, setEditHeading] = useState(false);
+  const [checkingPrint, setCheckingPrint] = useState(false);
+  const [printError, setPrintError] = useState<{
+    department: string;
+    issues: CoverageIssue[];
+    message?: string;
+  } | null>(null);
+  const printRequest = useRef(0);
   useEffect(() => {
     if (!data.departments.some((d: Row) => d.id === departmentId))
       setDepartmentId(data.departments.find((d: Row) => d.active)?.id || '');
   }, [data.departments, departmentId]);
   const period = useMemo(() => companyCutoff(start), [start]);
   const { start: cutoffStart, end, days } = period;
+  useEffect(() => {
+    printRequest.current++;
+    setPrintError(null);
+    setCheckingPrint(false);
+    return () => {
+      printRequest.current++;
+    };
+  }, [departmentId, cutoffStart, search]);
   const dates = useMemo(() => rosterDates(cutoffStart, days), [cutoffStart, days]);
   useEffect(() => {
     if (start !== cutoffStart) onStartChange(cutoffStart);
@@ -100,6 +118,41 @@ export default function DepartmentRoster({
     assigned.set(key, [...(assigned.get(key) || []), s]);
   }
   const loading = data.selected !== cutoffStart;
+  async function openPrintPreview() {
+    if (checkingPrint || loading || busy || !department) return;
+    const requestId = ++printRequest.current;
+    const selectedDepartment = department.name;
+    const query = new URLSearchParams({ department: departmentId, date: cutoffStart });
+    if (search) query.set('search', search);
+    setCheckingPrint(true);
+    setPrintError(null);
+    try {
+      const response = await fetchWithTimeout(`/print/schedule?${query}&format=check`, {
+        cache: 'no-store',
+      });
+      const result = await response.json();
+      if (requestId !== printRequest.current) return;
+      if (response.status === 409 && Array.isArray(result.issues) && result.issues.length) {
+        setPrintError({ department: selectedDepartment, issues: result.issues });
+        return;
+      }
+      if (!response.ok || result.ok !== true) throw new Error('Coverage check failed');
+      // Open only after validation succeeds. Fall back to the isolated page if popups are blocked.
+      const preview = window.open(`/print/schedule?${query}`, '_blank');
+      if (preview) preview.opener = null;
+      else window.location.assign(`/print/schedule?${query}`);
+    } catch {
+      if (requestId === printRequest.current)
+        setPrintError({
+          department: selectedDepartment,
+          issues: [],
+          message:
+            'Could not verify shift coverage. Check your connection or sign in again, then retry.',
+        });
+    } finally {
+      if (requestId === printRequest.current) setCheckingPrint(false);
+    }
+  }
   function addShift(e: Row, date: string) {
     const preset = ROSTER_PRESETS[0];
     onEdit({
@@ -203,17 +256,61 @@ export default function DepartmentRoster({
         )}
         <button
           className="secondary"
-          onClick={() => {
-            const query = new URLSearchParams({ department: departmentId, date: cutoffStart });
-            if (search) query.set('search', search);
-            window.open(`/print/schedule?${query}`, '_blank', 'noopener,noreferrer');
-          }}
-          disabled={loading || busy || !department}
+          onClick={() => void openPrintPreview()}
+          disabled={loading || busy || checkingPrint || !department}
+          aria-busy={checkingPrint}
         >
           <Printer size={16} />
-          Print schedule
+          {checkingPrint ? 'Checking shifts…' : 'Print schedule'}
         </button>
       </div>
+      {printError && (
+        <Modal title="Cannot print or save this schedule" onClose={() => setPrintError(null)} wide>
+          <div className="form-body">
+            <p role="alert">
+              {printError.message ||
+                `${printError.department} has missing shift coverage on ${printError.issues.length} ${printError.issues.length === 1 ? 'date' : 'dates'}. Complete these assignments before opening print preview or saving a PDF.`}
+            </p>
+            {!!printError.issues.length && (
+              <>
+                <ul className="roster-coverage-list">
+                  {printError.issues.map((issue) => (
+                    <li key={issue.date}>
+                      <strong>
+                        {new Intl.DateTimeFormat('en-PH', {
+                          timeZone: 'Asia/Manila',
+                          weekday: 'short',
+                          month: 'short',
+                          day: 'numeric',
+                          year: 'numeric',
+                        }).format(new Date(issue.date + 'T12:00:00+08:00'))}
+                      </strong>
+                      <span>
+                        Missing:{' '}
+                        {issue.missing
+                          .map(
+                            (s) =>
+                              `${s.label} (${s.start.replace(':', '')}H–${s.end.replace(':', '')}H)`,
+                          )
+                          .join('; ')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="form-note">
+                  OFF, approved leave, confirmed absences, and unpublished assignments do not count.
+                  Office and custom assignments do not replace a missing standard shift.
+                </p>
+              </>
+            )}
+            <div className="form-actions">
+              <button className="primary" onClick={() => setPrintError(null)}>
+                Back to schedule
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {!readOnly && editHeading && department && (
         <ValidatedForm
           className="roster-heading-form"
@@ -424,18 +521,7 @@ export default function DepartmentRoster({
                             <button
                               key={s.id}
                               className={`roster-shift ${rosterColor(s)} ${s.state === 'draft' ? 'roster-draft' : ''} ${rosterLeaveConflict(s, leaves) ? 'roster-conflict' : ''}`}
-                              data-print-note={[
-                                s.state === 'draft' ? 'DRAFT' : '',
-                                s.type !== 'day_off' &&
-                                s.ends_at >=
-                                  new Date(
-                                    addDays(s.work_date, 1) + 'T00:00:00+08:00',
-                                  ).toISOString()
-                                  ? '+1 DAY'
-                                  : '',
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
+                              data-print-note={s.state === 'draft' ? 'DRAFT' : ''}
                               disabled={loading || busy}
                               aria-label={`${readOnly ? 'View' : s.attendance_confirmation === 'absent' ? 'Correct absent' : s.attendance_locked ? 'View recorded' : 'Edit'} schedule for ${e.first_name} ${e.last_name} on ${date}: ${rosterLabel(s)}${s.state === 'draft' ? ', draft' : ''}`}
                               onClick={() =>
@@ -466,12 +552,6 @@ export default function DepartmentRoster({
                                   </>
                                 ) : s.state === 'draft' ? (
                                   'DRAFT'
-                                ) : s.type !== 'day_off' &&
-                                  s.ends_at >
-                                    new Date(
-                                      addDays(s.work_date, 1) + 'T00:00:00+08:00',
-                                    ).toISOString() ? (
-                                  '+1 DAY'
                                 ) : (
                                   <>
                                     <Pencil size={11} />

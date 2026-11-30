@@ -1431,6 +1431,22 @@ td small {
   border-top: 1px solid var(--line);
   margin-top: 3px;
 }
+.roster-coverage-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.roster-coverage-list li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.roster-coverage-list span {
+  display: block;
+  color: #ffb3bc;
+}
 .form-note {
   font-size: 11px !important;
   color: #8f98a5 !important;

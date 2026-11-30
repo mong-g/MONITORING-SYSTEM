@@ -16,6 +16,8 @@ const { provisionDepartmentAccounts } = await import('../src/lib/department-acco
 const { mutate } = await import('../src/lib/service.ts');
 const { one, run, closeDatabase } = await import('../src/lib/db.ts');
 const { today } = await import('../src/lib/domain.ts');
+const { companyCutoff, rosterDates } = await import('../src/lib/roster.ts');
+const { REQUIRED_SHIFTS } = await import('../src/lib/schedule-coverage.ts');
 const credentials: { email: string; password: string; role: string }[] = [];
 try {
   await provisionDepartmentAccounts(async (created) => {
@@ -44,8 +46,10 @@ try {
     type: 'work',
   });
   // Disposable rows exercise pagination and responsive tables without live employee data.
+  const coverageEmployees: string[] = [];
   for (let index = 1; index <= 19; index++) {
     const id = randomUUID();
+    if (index <= 3) coverageEmployees.push(id);
     await run(
       'INSERT INTO employees VALUES(?,?,?,?,?,?,?,?,?,?,?)',
       id,
@@ -61,6 +65,18 @@ try {
       new Date().toISOString(),
     );
   }
+  const cutoff = companyCutoff(today());
+  for (const day of rosterDates(cutoff.start, cutoff.days))
+    for (const [index, shift] of REQUIRED_SHIFTS.entries())
+      await mutate(admin, 'schedule.save', {
+        employee_id: coverageEmployees[index],
+        work_date: day,
+        start_time: shift.start,
+        end_time: shift.end,
+        name: `Runtime Coverage ${shift.key}`,
+        state: 'published',
+        type: 'work',
+      });
   writeFileSync(process.env.SMOKE_CREDENTIALS_FILE!, JSON.stringify(credentials), {
     mode: 0o600,
     flag: 'wx',

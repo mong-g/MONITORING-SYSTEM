@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPrintSchedule } from '../src/lib/print-schedule.ts';
+import { renderPrintSchedule, scheduleFileName } from '../src/lib/print-schedule.ts';
+import { renderSchedulePdf } from '../src/lib/schedule-pdf.ts';
 import { shiftBounds } from '../src/lib/domain.ts';
 
 function fixture() {
@@ -126,8 +127,15 @@ test('print document is a fixed cutoff with full cell colors, history and no liv
   assert(html.includes('assignment night'));
   assert(html.includes('assignment absent'));
   assert(html.includes('assignment leave'));
-  assert(html.includes('+1 DAY'));
-  assert(html.includes('DRAFT'));
+  assert(!html.includes('+1 DAY'));
+  assert(html.includes('2100H – 0600H'));
+  assert(!html.includes('DRAFT'));
+  assert(!html.includes('>Draft<'));
+  assert(!html.includes('class="draft"'));
+  assert(html.includes('1415H'));
+  assert(html.includes('id="print-schedule" type="button">Print</button>'));
+  assert.match(html, /href="\/print\/schedule\?[^"\s]*format=pdf">Save PDF<\/a>/);
+  assert(html.includes('<title>it-schedule</title>'));
   assert(html.includes('OFFICIAL COPY'));
   for (const secret of [
     'Developed by Elijah Ortega',
@@ -149,10 +157,12 @@ test('print document is a fixed cutoff with full cell colors, history and no liv
     'container-type',
     ':has(',
     'cqw',
-    'fetch(',
   ])
     assert(!html.includes(liveCode));
-  assert.match(html, /addEventListener\('click',function\(\)\{window\.print\(\);\}\)/);
+  assert(html.includes("addEventListener('click',async function()"));
+  assert.equal((html.match(/fetch\(/g) || []).length, 1);
+  assert(html.includes('format=check'));
+  assert(html.includes('if(!response.ok||!result.ok)'));
   assert.equal((html.match(/window\.print\(\)/g) || []).length, 1);
   assert(html.includes('nonce="test-nonce"'));
   assert.equal(JSON.stringify(data), before);
@@ -169,6 +179,30 @@ test('print search and monitoring preserve published-only access without showing
   assert(html.includes('2100H – 0600H'));
   assert(!html.includes('Developed by Elijah Ortega'));
   assert(!html.includes(data.employees[0].code));
+});
+
+test('PDF download creates a standalone landscape document for the authorized selection', async () => {
+  const data = fixture();
+  const before = JSON.stringify(data);
+  const pdf = await renderSchedulePdf(data, 'it', '2026-11-30');
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.match(pdf.toString('latin1'), /\/MediaBox \[0 0 841\.89 595\.28\]/);
+  assert.match(pdf.toString('latin1'), /%%EOF/);
+  assert.match(pdf.toString('latin1'), /\/Count 1\b/);
+  assert.equal(JSON.stringify(data), before);
+  await assert.rejects(renderSchedulePdf(data, 'missing', '2026-11-30'), /Department not found/);
+});
+
+test('print and PDF filenames follow the selected department with safe filenames', () => {
+  assert.equal(scheduleFileName('ADMIN'), 'admin-schedule.pdf');
+  assert.equal(scheduleFileName('CONCIERGE'), 'concierge-schedule.pdf');
+  assert.equal(scheduleFileName('SLOT MACHINE TECHNICIAN'), 'slot-machine-technician-schedule.pdf');
+  assert.equal(scheduleFileName('../../BAR\r\n"'), 'bar-schedule.pdf');
+  const data = fixture();
+  data.departments[0].name = 'CONCIERGE';
+  const html = renderPrintSchedule(data, 'it', '2026-11-30');
+  assert(html.includes('<title>concierge-schedule</title>'));
+  assert(html.includes('format=pdf">Save PDF</a>'));
 });
 
 test('print headings, names and notes cannot inject HTML or scripts', () => {
