@@ -1482,7 +1482,14 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   onReorder={(values) => action('roster.reorder', values)}
                   onRemove={removeSchedule}
                   onInactiveEmployee={(row) => setModal({ kind: 'inactiveEmployee', row })}
-                  onAbsent={(row) => setModal({ kind: 'adjust', row, confirmation: 'absent' })}
+                  onAbsent={(row) =>
+                    setModal({
+                      kind: 'adjust',
+                      row,
+                      confirmation:
+                        row.attendance_confirmation === 'absent' ? 'automatic' : 'absent',
+                    })
+                  }
                   onLeave={(row) => setModal({ kind: 'adminLeave', row })}
                   onEdit={(row) =>
                     setModal({
@@ -2515,32 +2522,49 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 </p>
               </div>
               <Field label="Attendance decision">
-                <select name="confirmation" defaultValue={modal.confirmation || 'present'}>
+                <select
+                  name="confirmation"
+                  value={modal.confirmation || 'present'}
+                  onChange={(event) => setModal({ ...modal, confirmation: event.target.value })}
+                >
+                  {(modal.row.attendance_confirmation === 'absent' ||
+                    modal.row.attendance?.confirmation === 'absent') && (
+                    <option value="automatic">Remove absence / allow shift editing</option>
+                  )}
                   <option value="present">Confirm present / correct timestamps</option>
                   <option value="absent">Confirm absent</option>
                   <option value="verify">Verify existing Time In</option>
                 </select>
               </Field>
-              <div className="form-grid">
-                <Field label="Actual Time In (Philippine time)">
-                  <input
-                    name="time_in"
-                    type="datetime-local"
-                    defaultValue={localInput(modal.row.attendance?.time_in)}
-                  />
-                </Field>
-                <Field label="Actual Time Out (Philippine time)">
-                  <input
-                    name="time_out"
-                    type="datetime-local"
-                    defaultValue={localInput(modal.row.attendance?.time_out)}
-                  />
-                </Field>
-              </div>
-              <label className="checkbox-label">
-                <input type="checkbox" name="clear_times" />
-                Clear recorded timestamps when correcting presence or absence.
-              </label>
+              {modal.confirmation === 'automatic' ? (
+                <p className="form-note">
+                  Removing this absence restores automatic schedule attendance and unlocks shift
+                  editing and deletion. The original absence stays in the audit trail.
+                </p>
+              ) : (
+                <>
+                  <div className="form-grid">
+                    <Field label="Actual Time In (Philippine time)">
+                      <input
+                        name="time_in"
+                        type="datetime-local"
+                        defaultValue={localInput(modal.row.attendance?.time_in)}
+                      />
+                    </Field>
+                    <Field label="Actual Time Out (Philippine time)">
+                      <input
+                        name="time_out"
+                        type="datetime-local"
+                        defaultValue={localInput(modal.row.attendance?.time_out)}
+                      />
+                    </Field>
+                  </div>
+                  <label className="checkbox-label">
+                    <input type="checkbox" name="clear_times" />
+                    Clear recorded timestamps when correcting presence or absence.
+                  </label>
+                </>
+              )}
               <Field label="Reason for verification or correction">
                 <textarea name="reason" rows={3} maxLength={1000} required />
               </Field>
@@ -2553,7 +2577,9 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   Cancel
                 </button>
                 <button className="primary" disabled={busy}>
-                  Save attendance correction
+                  {modal.confirmation === 'automatic'
+                    ? 'Remove absence'
+                    : 'Save attendance correction'}
                 </button>
               </div>
             </ValidatedForm>

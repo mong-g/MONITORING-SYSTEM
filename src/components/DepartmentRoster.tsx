@@ -695,7 +695,7 @@ export default function DepartmentRoster({
                                 readOnly
                                   ? 'View published schedule'
                                   : s.attendance_confirmation === 'absent'
-                                    ? 'Click to correct this absence.'
+                                    ? 'Remove the absence to edit or delete this shift, or correct its attendance.'
                                     : s.attendance_locked
                                       ? 'Attendance has been recorded. View the original shift.'
                                       : `Click to edit or delete: ${s.name}${s.remarks ? ' · ' + s.remarks : ''}`
@@ -706,7 +706,7 @@ export default function DepartmentRoster({
                                 {readOnly ? (
                                   'PUBLISHED'
                                 ) : s.attendance_confirmation === 'absent' ? (
-                                  'Correct attendance'
+                                  'Remove absence to edit'
                                 ) : s.attendance_locked ? (
                                   <>
                                     <LockKeyhole size={11} />

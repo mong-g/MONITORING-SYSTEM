@@ -942,6 +942,23 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         );
       assert(s, 'Published work shift not found.');
       const old = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+      if (data.confirmation === 'automatic') {
+        assert(
+          old?.confirmation === 'absent' && !old.time_in && !old.time_out,
+          'Only an absence without recorded timestamps can be removed to enable shift editing.',
+        );
+        const removed = await run(
+          "DELETE FROM attendance_records WHERE id=? AND confirmation='absent' AND time_in IS NULL AND time_out IS NULL",
+          old.id,
+        );
+        assert(
+          Number(removed.changes) === 1,
+          'Attendance changed on another device. Refresh and try again.',
+          409,
+        );
+        await audit(user, 'attendance.absence_cleared', s.id, old, null, reason);
+        return { message: 'Absence removed. You can now edit or delete the schedule.' };
+      }
       assert(
         ['present', 'absent', 'verify'].includes(data.confirmation),
         'Choose a valid correction.',

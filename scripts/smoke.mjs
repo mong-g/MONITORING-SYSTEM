@@ -266,6 +266,43 @@ for (const cookie of [monitor, it])
   assert.equal((await post('/api/action', absent, cookie)).status, 403);
 assert.equal((await post('/api/action', absent, admin)).status, 200);
 assert.equal((await data(monitor)).rows.find((r) => r.id === shift.employee_id).status, 'Absent');
+const clearAbsence = {
+  ...absent,
+  data: {
+    ...absent.data,
+    confirmation: 'automatic',
+    reason: 'Mistaken absence corrected in isolated testing.',
+  },
+};
+for (const cookie of [monitor, it])
+  assert.equal((await post('/api/action', clearAbsence, cookie)).status, 403);
+assert.equal((await post('/api/action', clearAbsence, concierge)).status, 200);
+const reopened = (await data(admin)).schedules.find((s) => s.id === shift.id);
+assert(!reopened.attendance_locked);
+assert.equal(reopened.attendance_confirmation, null);
+assert.equal(
+  (
+    await post(
+      '/api/action',
+      {
+        action: 'schedule.save',
+        data: {
+          id: shift.id,
+          employee_id: shift.employee_id,
+          work_date: shift.work_date,
+          name: shift.name,
+          start_time: '00:00',
+          end_time: '23:58',
+          state: 'published',
+          type: 'work',
+        },
+      },
+      admin,
+    )
+  ).status,
+  200,
+);
+assert.equal((await post('/api/action', absent, admin)).status, 200);
 assert.equal(
   (
     await post(

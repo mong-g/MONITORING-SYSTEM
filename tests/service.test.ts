@@ -1123,6 +1123,154 @@ test('a completed morning shift does not mask an upcoming second shift', async (
   assert.equal(r.schedule.starts_at, shiftBounds('2026-11-24', '14:00', '22:00').starts_at);
 });
 
+test('a mistaken absence can be removed, then the schedule edited or deleted with its audit history intact', async () => {
+  const editors = [admin];
+  for (const [role, name] of [
+    ['concierge', 'Concierge'],
+    ['admin', 'MARKETING'],
+  ]) {
+    const actor = { id: randomUUID(), role, name, employee_id: null };
+    await run(
+      'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
+      actor.id,
+      actor.id + '@absence.test',
+      hashPassword('q'),
+      role,
+      null,
+      name,
+    );
+    editors.push(actor);
+  }
+  for (const actor of editors) {
+    const e = await employee(),
+      s = await schedule(e);
+    await mutate(
+      actor,
+      'attendance.adjust',
+      {
+        schedule_id: s.id,
+        confirmation: 'absent',
+        reason: 'Mistaken absence for regression testing.',
+      },
+      now,
+    );
+    const original = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+    await mutate(
+      actor,
+      'attendance.adjust',
+      { schedule_id: s.id, confirmation: 'automatic', reason: 'Absence was selected by mistake.' },
+      now,
+    );
+    assert.equal(
+      await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+      undefined,
+    );
+    const data = await snapshot(actor, '2026-11-24', now);
+    const shift = data.schedules.find((s: any) => s.id === original.schedule_id);
+    assert(!shift.attendance_locked);
+    assert.equal(shift.attendance_confirmation, null);
+    const row = data.rows.find((row: any) => row.id === e.employee_id);
+    assert.equal(row.status, 'Present');
+    assert.equal(row.presence_source, 'schedule');
+    const cleared = await one(
+      "SELECT * FROM audit_logs WHERE target_id=? AND action='attendance.absence_cleared'",
+      s.id,
+    );
+    assert.equal(cleared.user_id, actor.id);
+    assert.deepEqual(JSON.parse(cleared.before_value), original);
+    assert.equal(cleared.after_value, null);
+    await mutate(
+      actor,
+      'schedule.save',
+      {
+        id: s.id,
+        employee_id: e.employee_id,
+        work_date: '2026-11-24',
+        start_time: '13:00',
+        end_time: '22:00',
+        name: 'Afternoon Shift',
+      },
+      now,
+    );
+    const edited = (await snapshot(monitor, '2026-11-24', now)).rows.find(
+      (row: any) => row.id === e.employee_id,
+    );
+    assert.equal(edited.status, 'Upcoming Shift');
+    assert.equal(edited.schedule.starts_at, shiftBounds('2026-11-24', '13:00', '22:00').starts_at);
+    await mutate(actor, 'schedule.delete', { id: s.id }, now);
+    assert.equal((await one('SELECT state FROM schedules WHERE id=?', s.id)).state, 'cancelled');
+    assert(
+      await one(
+        "SELECT id FROM audit_logs WHERE target_id=? AND action='attendance.adjusted'",
+        s.id,
+      ),
+    );
+    assert(await one('SELECT id FROM audit_logs WHERE id=?', cleared.id));
+  }
+});
+
+test('absence removal requires an authorized editor and a reason, and never clears recorded attendance', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  const clear = {
+    schedule_id: s.id,
+    confirmation: 'automatic',
+    reason: 'Correct a mistaken absence.',
+  };
+  await mutate(admin, 'attendance.adjust', { ...clear, confirmation: 'absent' }, now);
+  const original = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+  for (const role of ['it', 'monitor', 'employee'])
+    await assert.rejects(
+      mutate({ ...e, role }, 'attendance.adjust', clear, now),
+      (error: any) => error.status === 403,
+    );
+  await assert.rejects(
+    mutate(admin, 'attendance.adjust', { ...clear, reason: '' }, now),
+    /correction reason/,
+  );
+  assert.deepEqual(
+    await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+    original,
+  );
+  await mutate(
+    admin,
+    'attendance.adjust',
+    { ...clear, confirmation: 'present', time_in: now.toISOString() },
+    now,
+  );
+  const clocked = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+  await assert.rejects(mutate(admin, 'attendance.adjust', clear, now), /Only an absence/);
+  assert.deepEqual(
+    await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+    clocked,
+  );
+  await assert.rejects(mutate(admin, 'schedule.delete', { id: s.id }, now), /recorded attendance/);
+});
+
+test('absence removal rolls back if the audit record cannot be written', async () => {
+  const e = await employee(),
+    s = await schedule(e);
+  await mutate(
+    admin,
+    'attendance.adjust',
+    { schedule_id: s.id, confirmation: 'absent', reason: 'Test absence.' },
+    now,
+  );
+  const original = await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id);
+  await assert.rejects(
+    mutate(
+      { ...admin, id: randomUUID() },
+      'attendance.adjust',
+      { schedule_id: s.id, confirmation: 'automatic', reason: 'Audit write must succeed.' },
+      now,
+    ),
+  );
+  assert.deepEqual(
+    await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
+    original,
+  );
+});
+
 test('completed overnight presence never marks the next night shift as already present', async () => {
   const e = await employee();
   await schedule(e, { work_date: '2026-11-23', start_time: '21:00', end_time: '06:00' });
