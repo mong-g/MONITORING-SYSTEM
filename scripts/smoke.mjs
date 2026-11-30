@@ -62,8 +62,12 @@ assert.equal(
 const admin = await signIn('admin'),
   concierge = await signIn('concierge'),
   monitor = await signIn('monitor'),
-  it = await signIn('it'),
-  employee = await signIn('employee');
+  it = await signIn('it');
+assert.equal(
+  (await post('/api/auth/login', { email: 'employee@runtime.test', password: 'not-a-login' }))
+    .status,
+  401,
+);
 const data = async (cookie) => {
   const response = await request('/api/data', { headers: { Cookie: cookie } });
   assert.equal(response.status, 200);
@@ -79,6 +83,26 @@ assert(
 );
 assert(monitorData.rows.every((row) => !('email' in row) && !('contact' in row)));
 assert(Array.isArray(itData.accounts) && itData.accounts.every((a) => !('password_hash' in a)));
+assert(itData.accounts.every((a) => a.role !== 'employee'));
+const staffCreated = await post(
+  '/api/action',
+  {
+    action: 'employee.save',
+    data: {
+      code: '87654321',
+      first_name: 'Staff',
+      last_name: 'Only',
+      email: 'staff.only@runtime.test',
+      department_id: adminData.departments.find((d) => d.name === 'IT').id,
+      position: 'Staff',
+      hired_on: '2026-11-30',
+    },
+  },
+  admin,
+);
+assert.equal(staffCreated.status, 200);
+assert.equal((await staffCreated.json()).temporary_password, undefined);
+assert.equal((await data(it)).accounts.length, itData.accounts.length);
 const shift = adminData.schedules.find((s) => s.name === 'Runtime Test Shift');
 assert(shift);
 const absent = {
@@ -89,7 +113,7 @@ const absent = {
     reason: 'Isolated runtime absence check.',
   },
 };
-for (const cookie of [monitor, it, employee])
+for (const cookie of [monitor, it])
   assert.equal((await post('/api/action', absent, cookie)).status, 403);
 assert.equal((await post('/api/action', absent, admin)).status, 200);
 assert.equal((await data(monitor)).rows.find((r) => r.id === shift.employee_id).status, 'Absent');
@@ -105,7 +129,7 @@ assert.equal(
 );
 assert.equal((await data(monitor)).rows.find((r) => r.id === shift.employee_id).status, 'Present');
 assert.equal((await request('/api/storage', { headers: { Cookie: concierge } })).status, 200);
-for (const cookie of [monitor, it, employee])
+for (const cookie of [monitor, it])
   assert.equal((await request('/api/storage', { headers: { Cookie: cookie } })).status, 403);
 const redirect = await request('/admin/dashboard', { headers: { Cookie: monitor } });
 assert.equal(redirect.status, 307);
@@ -124,9 +148,9 @@ assert.equal((await post('/api/action', { text: 'é'.repeat(11000) }, admin)).st
 assert.equal((await request('/admin/missing-page', { headers: { Cookie: admin } })).status, 404);
 assert((await request('/admin/dashboard', { headers: { Cookie: admin } })).ok);
 await Promise.all(
-  [admin, concierge, monitor, it, employee].map((cookie) => post('/api/auth/logout', {}, cookie)),
+  [admin, concierge, monitor, it].map((cookie) => post('/api/auth/logout', {}, cookie)),
 );
 assert.equal((await request('/api/data', { headers: { Cookie: admin } })).status, 401);
 console.log(
-  'Runtime checks passed: login, five roles, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
+  'Runtime checks passed: four department roles, staff-only employee creation, blocked employee login, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
 );

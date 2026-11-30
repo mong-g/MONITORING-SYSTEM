@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 await configureTestDatabase('service');
-const { run, one, all, transaction, hashPassword, verifyPassword } =
+const { run, one, all, transaction, hashPassword, verifyPassword, tokenHash } =
   await import('../src/lib/db.ts');
 const { mutate, snapshot } = await import('../src/lib/service.ts');
 const { shiftBounds } = await import('../src/lib/domain.ts');
@@ -52,8 +52,18 @@ async function employee(codeOverride?: string) {
     },
     now,
   );
-  const user = await one('SELECT * FROM users WHERE email=?', email);
-  await run('UPDATE users SET must_change=0 WHERE id=?', user.id);
+  // Legacy user rows remain only to exercise preserved historical references.
+  const record = await one('SELECT id FROM employees WHERE email=?', email);
+  await run(
+    'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
+    id,
+    email,
+    hashPassword('Legacy test password'),
+    'employee',
+    record.id,
+    'Test Employee',
+  );
+  const user = await one('SELECT * FROM users WHERE id=?', id);
   return { ...user, must_change: 0 };
 }
 async function schedule(e: any, extra: any = {}) {
@@ -102,8 +112,14 @@ test('Admin deletion revokes access, preserves history, and supports audited res
   const { login, sessionUser } = await import('../src/lib/accounts.ts');
   const password = 'Deletion fixture password';
   await run('UPDATE users SET password_hash=? WHERE id=?', hashPassword(password), e.id);
-  const { token } = await login(e.email, password, now.getTime());
-  assert.equal((await sessionUser(token, now)).id, e.id);
+  const token = 'a'.repeat(43);
+  await run(
+    'INSERT INTO sessions VALUES(?,?,?)',
+    tokenHash(token),
+    e.id,
+    new Date(now.getTime() + 3600000).toISOString(),
+  );
+  assert.equal(await sessionUser(token, now), null);
   const history = {
     schedule: await one('SELECT * FROM schedules WHERE id=?', s.id),
     attendance: await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
@@ -136,9 +152,9 @@ test('Admin deletion revokes access, preserves history, and supports audited res
     undefined,
   );
   assert.equal((await one('SELECT active FROM employees WHERE id=?', e.employee_id)).active, 1);
-  assert.equal((await one('SELECT active FROM users WHERE id=?', e.id)).active, 1);
+  assert.equal((await one('SELECT active FROM users WHERE id=?', e.id)).active, 0);
   assert.equal(await sessionUser(token, now), null);
-  assert((await login(e.email, password, now.getTime())).token);
+  await assert.rejects(() => login(e.email, password, now.getTime()), /incorrect/);
   assert.deepEqual(await one('SELECT * FROM schedules WHERE id=?', s.id), history.schedule);
   assert.deepEqual(
     await one('SELECT * FROM attendance_records WHERE schedule_id=?', s.id),
@@ -224,10 +240,32 @@ test('password hashes use unique salts and verify securely', () => {
   assert(!verifyPassword('incorrect', h));
   assert.notEqual(h, hashPassword('test-password'));
 });
-test('employee creation persists account and requires password setup', async () => {
-  const e = await employee();
-  assert.equal((await one('SELECT role FROM users WHERE id=?', e.id)).role, 'employee');
-  assert(await one('SELECT id FROM employees WHERE id=?', e.employee_id));
+test('employee records can be created, edited, deleted and restored without any login account', async () => {
+  const count = (await one('SELECT count(*) n FROM users')).n;
+  const result = await mutate(
+    admin,
+    'employee.save',
+    {
+      code: '00004444',
+      first_name: 'Staff',
+      last_name: 'Member',
+      email: 'staff-only@test.example',
+      department_id: dep,
+      position: 'Staff',
+      hired_on: '2026-01-01',
+    },
+    now,
+  );
+  assert.equal(result.temporary_password, undefined);
+  const e = await one("SELECT * FROM employees WHERE code='00004444'");
+  await mutate(admin, 'employee.save', { ...e, position: 'Supervisor' }, now);
+  const s = await schedule({ employee_id: e.id });
+  await mutate(admin, 'employee.delete', { id: e.id }, now);
+  await mutate(admin, 'employee.restore', { id: e.id }, now);
+  assert.equal((await one('SELECT active FROM employees WHERE id=?', e.id)).active, 1);
+  assert.equal((await one('SELECT count(*) n FROM users')).n, count);
+  assert.equal(await one('SELECT id FROM users WHERE employee_id=?', e.id), undefined);
+  assert((await snapshot(admin, '2026-11-24', now)).schedules.some((r: any) => r.id === s.id));
 });
 
 test('employee IDs preserve eight digits including leading zeroes and reject duplicate or invalid new IDs', async () => {

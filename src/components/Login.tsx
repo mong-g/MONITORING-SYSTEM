@@ -67,7 +67,7 @@ export default function Login() {
           </div>
           <div className="eyebrow">WELCOME TO STAFFCONNECT</div>
           <h2>Your workday starts here.</h2>
-          <p>Sign in with your authorized employee account.</p>
+          <p>Sign in with your authorized department account.</p>
           <label>
             Login name
             <input

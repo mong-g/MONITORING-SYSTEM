@@ -6,13 +6,15 @@ A working **Phase 1 application** for employee scheduling, attendance, leave app
 
 ## Production department accounts
 
+Employees are staff records, not system accounts. Only Admin, Concierge, IT and department monitoring accounts can sign in. Legacy employee login rows are retained solely for historical references, excluded from IT account management, and blocked by authentication. Employee editing or restoration cannot reactivate them.
+
 Admin, Concierge and Marketing have management access (Marketing uses the Admin role): employee and department changes, schedules, attendance verification, leave approvals and system settings. IT has a separate **it** security role: only IT can change login names and passwords for any account or remove departments. BAR, HOUSEKEEPING, MAINTENANCE, SLOT MACHINE TECHNICIAN, CANTEEN and TREASURY use the **monitor** role. Monitors can view published company schedules, both cutoff rosters, availability and attendance, but cannot change operational data. Private employee fields, draft/cancelled schedules, audit records and leave reasons are excluded from monitoring responses. IT retains view-only schedule access. All non-IT self-service password changes and password resets by Admin/Concierge are rejected by the server. Passwords have no minimum length, composition or reuse rule; blank passwords are rejected and a 256-character input limit protects the server. Hashing, login throttling and session revocation remain enabled. Department deletion removes it from active use while retaining history and requires moving/deactivating active employees first.
 
 Run npm run db:migrate to apply the role and IT security migrations, then deploy the updated code before enabling monitoring logins. For a fresh database, npm run create-department-accounts creates the ten department logins with independent random temporary passwords. The script writes credentials only to a Git-ignored file under .local/credentials and requires only IT to replace its own initial password. Other account passwords are managed by IT. It preserves existing accounts and passwords, and does not add employees or schedules. Give each department only its own credentials. For a staged rollout, append -- --pending-monitors to leave monitoring accounts disabled until the new deployment is verified.
 
 The credentials file is private; do not upload it to GitHub, Vercel or chat. Keep database backups separate. A department login is shared department access; use the audit trail with that limitation in mind.
 
-Login names can be updated by IT in Account management; they do not need to be email addresses. Renaming a login preserves its password and signs the account out. Employee contact-email edits do not change its login name. Password fields have Show/Hide controls and start masked for each account.
+Login names can be updated by IT in Account management; they do not need to be email addresses. Renaming a login preserves its password and signs the account out. Employee email addresses are contact details only; employees do not have login names. Password fields have Show/Hide controls and start masked for each account.
 
 ## Neon and Vercel setup — step by step
 
@@ -155,19 +157,19 @@ On wider screens, the full cutoff fits across the table without horizontal scrol
 
 **Edit heading & notes** saves a separate title, copy label, and instructions for each department. The month/year heading follows the selected dates automatically, including periods spanning two months. **Print schedule** opens the browser print dialog with a landscape sheet layout.
 
-Admin can remove an employee using **Employees → Delete → Confirm**. This removes the employee from the directory and active monitoring, disables their login, and revokes existing sessions. Schedule, attendance, leave, and audit history remain available. Only Admin can delete or restore employees; Concierge retains employee editing and scheduling access.
+Admin can remove an employee using **Employees → Delete → Confirm**. This removes the employee from the directory and active monitoring, revokes any legacy employee login sessions. Schedule, attendance, leave, and audit history remain available. Only Admin can delete or restore employees; Concierge retains employee editing and scheduling access.
 
-To restore an employee, Admin selects **Show deleted employees → Restore → Confirm**. The employee must have an 8-digit ID and an active department. Admin can edit a deleted employee's details before restoring them. Empty schedule cells display **+**; for inactive employees, clicking it explains how to activate or restore the employee before assigning a new shift.
+To restore an employee, Admin selects **Show deleted employees → Restore → Confirm**. The employee must have an 8-digit ID and an active department. Restoring an employee never creates or reactivates a login. Admin can edit a deleted employee's details before restoring them. Empty schedule cells display **+**; for inactive employees, clicking it explains how to activate or restore the employee before assigning a new shift.
 
 Before deploying this employee deletion update, run `npm run db:migrate` against the intended Neon database to add migration `004_employee_deletions`. It adds a history marker table without deleting existing records or changing passwords.
 
 OFF prevents a new shift from starting on that work date, while allowing the previous date's overnight shift to finish. Working shifts still cannot overlap. Assignments with recorded attendance open as read-only shift details; use attendance corrections to preserve their original schedule history. Draft assignments are visible only to Admin and Concierge. Approved-leave conflicts are flagged, and changes use the same audit and synchronization workflows as the other schedule views.
 
-1. Sign in as Admin or Concierge. Open Employees and select **Add employee**. Enter each employee's details and choose their department. Share generated temporary passwords securely. You can manage departments through the interface.
+1. Sign in as Admin or Concierge. Open Employees and select **Add employee**. Enter each employee's details and choose their department. Employees are staff records only; adding one does not create credentials or a system login. You can manage departments through the interface.
 2. Create individual work schedules using a shift template or custom times. A shift ending at or before its start finishes the following day. Drafts remain administrator-only. Publish once reviewed.
-3. Approved work shifts automatically count as Present once they start and Currently On Duty during their scheduled hours, unless an exception overrides them. Employee Time In/Time Out is optional and records actual timestamps; Time In opens 30 minutes before a shift and closes when it ends.
+3. Approved work shifts automatically count as Present once they start and Currently On Duty during their scheduled hours, unless an exception overrides them. Admin and Concierge manage attendance corrections; employees do not sign in or record their own attendance.
 4. To record absence, open Employee scheduling, select the department and cutoff, then click **Mark absent** under the person's shift. Enter a reason and select **Save attendance correction**. The roster displays ABSENT and Overview excludes that shift from automatic presence and duty. To reverse a mistake, click the absent shift and choose **Confirm present / correct timestamps**. You can also open an employee's row in Overview and choose **Verify or correct attendance**. If mistaken Time In timestamps already exist, explicitly choose to clear them when recording absence; the audit preserves their original values. Recorded attendance locks schedule edits/deletion.
-5. Review pending leave in Leave Management. Decisions appear in the employee portal and approved leave affects the concierge view within the synchronization interval.
+5. Review pending leave in Leave Management. Approved leave affects the department monitoring views within the synchronization interval.
 6. Use the concierge portal to answer presence and current-duty questions. Check the selected date and live connection before relying on the displayed status.
 
 ## Local production-mode evaluation

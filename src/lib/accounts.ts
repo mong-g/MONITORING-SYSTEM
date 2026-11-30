@@ -43,7 +43,7 @@ export async function sessionUser(token: string, now = new Date()) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   return (
     (await one(
-      'SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN employees e ON e.id=u.employee_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1 AND (u.employee_id IS NULL OR e.active=1)',
+      "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1 AND u.employee_id IS NULL AND u.role IN('admin','concierge','it','monitor')",
       tokenHash(token),
       now.toISOString(),
     )) || null
@@ -64,7 +64,7 @@ export async function login(email: unknown, password: unknown, now = Date.now())
     const key = tokenHash(email.trim().toLowerCase()),
       attempt = await checkAttempts(key, now);
     const user = await one(
-      'SELECT u.* FROM users u LEFT JOIN employees e ON e.id=u.employee_id WHERE lower(u.email)=lower(?) AND u.active=1 AND (u.employee_id IS NULL OR e.active=1)',
+      "SELECT u.* FROM users u WHERE lower(u.email)=lower(?) AND u.active=1 AND u.employee_id IS NULL AND u.role IN('admin','concierge','it','monitor')",
       email.trim(),
     );
     const valid = verifyPassword(

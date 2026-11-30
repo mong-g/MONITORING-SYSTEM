@@ -1207,7 +1207,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                       }
                     </span>
                   </h2>
-                  <p>Manage employee profiles, accounts, and access.</p>
+                  <p>Manage staff details, departments, and employee status.</p>
                   {user.role === 'admin' && (
                     <label className="checkbox-label">
                       <input
@@ -1235,8 +1235,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                     <tr>
                       <th>EMPLOYEE</th>
                       <th>DEPARTMENT</th>
-                      <th>EMAIL / ROLE</th>
-                      <th>ACCOUNT</th>
+                      <th>CONTACT EMAIL</th>
+                      <th>EMPLOYEE STATUS</th>
                       <th>ACTIONS</th>
                     </tr>
                   </thead>
@@ -1266,10 +1266,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                             {e.department}
                             <small>{e.position}</small>
                           </td>
-                          <td>
-                            {e.email}
-                            <small>{e.role}</small>
-                          </td>
+                          <td>{e.email}</td>
                           <td>
                             <Badge
                               value={e.deleted_at ? 'Deleted' : e.active ? 'Active' : 'Deactivated'}
@@ -1278,7 +1275,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                               {e.deleted_at
                                 ? 'History retained'
                                 : e.active
-                                  ? 'Active account'
+                                  ? 'Active employee'
                                   : 'Deactivated'}
                             </small>
                           </td>
@@ -1303,8 +1300,8 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                                         ? 'Restore this employee?'
                                         : 'Delete this employee?',
                                       description: e.deleted_at
-                                        ? `Restore ${e.first_name} ${e.last_name} to the directory and reactivate their account?`
-                                        : `Remove ${e.first_name} ${e.last_name} from the employee directory and revoke their login? Schedule, attendance, leave, and audit history will be preserved. You can restore them using Show deleted employees.`,
+                                        ? `Restore ${e.first_name} ${e.last_name} to the directory as an active employee?`
+                                        : `Remove ${e.first_name} ${e.last_name} from the employee directory? Schedule, attendance, leave, and audit history will be preserved. You can restore them using Show deleted employees.`,
                                       action: e.deleted_at ? 'employee.restore' : 'employee.delete',
                                       payload: { id: e.id },
                                     })
@@ -2117,7 +2114,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
               <p>
                 {modal.row.deleted_at
                   ? 'Admin can use Employees → Show deleted employees → Restore. Correct the employee ID to exactly 8 digits before restoring if necessary.'
-                  : 'Edit the employee, enter their correct 8-digit ID, and set Account status to Active. Then click + again to assign a shift.'}
+                  : 'Edit the employee, enter their correct 8-digit ID, and set Employee status to Active. Then click + again to assign a shift.'}
               </p>
               <div className="form-actions">
                 <button className="secondary" onClick={closeModal}>
@@ -2265,7 +2262,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                     required
                   />
                 </Field>
-                <Field label="Work email">
+                <Field label="Contact email">
                   <input
                     name="email"
                     type="email"
@@ -2314,7 +2311,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                     required
                   />
                 </Field>
-                <Field label="Account status">
+                <Field label="Employee status">
                   <select name="active" defaultValue={modal.row?.active === 0 ? 'false' : 'true'}>
                     <option value="true" disabled={!!modal.row?.deleted_at}>
                       Active
@@ -2324,7 +2321,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                 </Field>
               </div>
               <p className="form-note">
-                New accounts receive a generated password managed by IT. Deactivation preserves
+                Employees are staff records and do not receive system logins. Deactivation preserves
                 attendance and schedules.
               </p>
               <div className="form-actions">

@@ -14,7 +14,7 @@ if (
 
 const { provisionDepartmentAccounts } = await import('../src/lib/department-accounts.ts');
 const { mutate } = await import('../src/lib/service.ts');
-const { one, run, hashPassword, closeDatabase } = await import('../src/lib/db.ts');
+const { one, run, closeDatabase } = await import('../src/lib/db.ts');
 const { today } = await import('../src/lib/domain.ts');
 const credentials: { email: string; password: string; role: string }[] = [];
 try {
@@ -24,7 +24,7 @@ try {
   const admin = await one("SELECT * FROM users WHERE role='admin'");
   const department = await one("SELECT id FROM departments WHERE name='IT'");
   const email = 'employee@runtime.test';
-  const created = await mutate(admin, 'employee.save', {
+  await mutate(admin, 'employee.save', {
     code: '00123456',
     first_name: 'Runtime',
     last_name: 'Employee',
@@ -33,7 +33,6 @@ try {
     position: 'Tester',
     hired_on: today(),
   });
-  credentials.push({ email, password: created.temporary_password, role: 'employee' });
   const employee = await one('SELECT id FROM employees WHERE email=?', email);
   await mutate(admin, 'schedule.save', {
     employee_id: employee.id,
@@ -60,15 +59,6 @@ try {
       today(),
       1,
       new Date().toISOString(),
-    );
-    await run(
-      'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
-      randomUUID(),
-      `preview-${index}@runtime.test`,
-      hashPassword(randomUUID()),
-      'employee',
-      id,
-      'Preview Employee',
     );
   }
   writeFileSync(process.env.SMOKE_CREDENTIALS_FILE!, JSON.stringify(credentials), {

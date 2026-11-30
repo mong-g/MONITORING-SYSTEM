@@ -293,7 +293,7 @@ export default function DepartmentRoster({
       {!readOnly && !hasActiveEmployees && (
         <p className="roster-state-notice" role="status">
           No active employees in {department?.name || 'this department'}. Add a real employee in
-          Employees and set their account status to Active to create shifts. Inactive employees’
+          Employees and set their employee status to Active to create shifts. Inactive employees’
           past schedules are shown for history only.
         </p>
       )}

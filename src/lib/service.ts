@@ -1,4 +1,4 @@
-import { randomUUID, randomBytes } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { all, one, run, transaction, hashPassword, tokenHash, verifyPassword } from './db.ts';
 import { today, addDays, shiftBounds, attendanceState, overlaps, type Row } from './domain.ts';
 import { inputError, type InputRule } from './validation.ts';
@@ -253,7 +253,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
   }
   if (['admin', 'concierge'].includes(user.role)) {
     result.employees = await all(
-      'SELECT e.*,u.role,d.name department,x.deleted_at FROM employees e JOIN departments d ON d.id=e.department_id LEFT JOIN users u ON u.employee_id=e.id LEFT JOIN employee_deletions x ON x.employee_id=e.id ORDER BY e.first_name',
+      'SELECT e.*,d.name department,x.deleted_at FROM employees e JOIN departments d ON d.id=e.department_id LEFT JOIN employee_deletions x ON x.employee_id=e.id ORDER BY e.first_name',
     );
     result.templates = await all('SELECT * FROM shift_templates ORDER BY start_time');
     result.roster_settings = await all('SELECT * FROM department_rosters');
@@ -268,7 +268,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
   }
   if (user.role === 'it') {
     result.accounts = await all(
-      'SELECT id,name,email,role,active,must_change FROM users ORDER BY name,email',
+      "SELECT id,name,email,role,active,must_change FROM users WHERE employee_id IS NULL AND role IN('admin','concierge','it','monitor') ORDER BY name,email",
     );
   }
   if (user.role === 'employee') {
@@ -348,7 +348,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       assert(employee, 'Employee not found.', 404);
       const account = await one('SELECT id,role FROM users WHERE employee_id=?', employee.id);
       assert(
-        account?.role === 'employee',
+        !account || account.role === 'employee',
         'Privileged accounts cannot be removed through employee management.',
         403,
       );
@@ -365,8 +365,10 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
           now.toISOString(),
         );
         await run('UPDATE employees SET active=0 WHERE id=?', employee.id);
-        await run('UPDATE users SET active=0 WHERE id=?', account.id);
-        await run('DELETE FROM sessions WHERE user_id=?', account.id);
+        if (account) {
+          await run('UPDATE users SET active=0 WHERE id=?', account.id);
+          await run('DELETE FROM sessions WHERE user_id=?', account.id);
+        }
         await audit(
           user,
           'employee.deleted',
@@ -389,7 +391,10 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       );
       await run('DELETE FROM employee_deletions WHERE employee_id=?', employee.id);
       await run('UPDATE employees SET active=1 WHERE id=?', employee.id);
-      await run('UPDATE users SET active=1 WHERE id=?', account.id);
+      if (account) {
+        await run('UPDATE users SET active=0 WHERE id=?', account.id);
+        await run('DELETE FROM sessions WHERE user_id=?', account.id);
+      }
       await audit(
         user,
         'employee.restored',
@@ -424,7 +429,6 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         await one('SELECT id FROM departments WHERE id=? AND active=1', data.department_id),
         'Select an active department.',
       );
-      const role = 'employee';
       const active = data.active === false || data.active === 0 ? 0 : 1;
       if (
         old &&
@@ -437,9 +441,8 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         );
       if (old) {
         const account = await one('SELECT * FROM users WHERE employee_id=?', id);
-        assert(account, 'Employee account not found.', 404);
         assert(
-          account.role === 'employee',
+          !account || account.role === 'employee',
           'Administrator and concierge accounts cannot be changed through employee management.',
           403,
         );
@@ -456,13 +459,10 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
           active,
           id,
         );
-        await run(
-          'UPDATE users SET name=?,active=? WHERE employee_id=?',
-          `${first} ${last}`,
-          active,
-          id,
-        );
-        if (!active) await run('DELETE FROM sessions WHERE user_id=?', account.id);
+        if (account) {
+          await run('UPDATE users SET name=?,active=0 WHERE id=?', `${first} ${last}`, account.id);
+          await run('DELETE FROM sessions WHERE user_id=?', account.id);
+        }
       } else {
         await run(
           'INSERT INTO employees VALUES(?,?,?,?,?,?,?,?,?,?,?)',
@@ -478,23 +478,9 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
           active,
           now.toISOString(),
         );
-        const temp = randomBytes(18).toString('base64url');
-        await run(
-          'INSERT INTO users VALUES(?,?,?,?,?,?,?,?)',
-          randomUUID(),
-          email,
-          hashPassword(temp),
-          role,
-          id,
-          `${first} ${last}`,
-          active,
-          0,
-        );
-        await audit(user, 'employee.created', id, null, { code, role, active });
+        await audit(user, 'employee.created', id, null, { code, active });
         return {
-          message:
-            'Employee created. Share the generated password securely. Only IT can change passwords.',
-          temporary_password: temp,
+          message: 'Employee added as a staff record. No system login was created.',
         };
       }
       await audit(
@@ -502,29 +488,13 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         'employee.updated',
         id,
         { code: old.code, active: old.active },
-        { code, role, active },
+        { code, active },
       );
       return { message: 'Employee updated.' };
     }
     if (action === 'employee.reset') {
       requireRole(user, 'it');
-      const e = await one(
-        "SELECT u.id FROM users u WHERE employee_id=? AND role='employee'",
-        data.id,
-      );
-      assert(e, 'Employee account not found.');
-      const password = randomBytes(18).toString('base64url');
-      await run(
-        'UPDATE users SET password_hash=?,must_change=0 WHERE id=?',
-        hashPassword(password),
-        e.id,
-      );
-      await run('DELETE FROM sessions WHERE user_id=?', e.id);
-      await audit(user, 'account.password_reset', data.id, null, null);
-      return {
-        message: 'Temporary password issued. Existing sessions have been revoked.',
-        temporary_password: password,
-      };
+      throw new AppError('Employees are staff records and do not have system logins.', 403);
     }
     if (action === 'account.login.set') {
       requireRole(user, 'it');
@@ -533,7 +503,10 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         !/[\s\x00-\x1f\x7f]/u.test(loginName),
         'Login names cannot contain spaces or control characters.',
       );
-      const target = await one('SELECT id,email FROM users WHERE id=?', data.id);
+      const target = await one(
+        "SELECT id,email FROM users WHERE id=? AND employee_id IS NULL AND role IN('admin','concierge','it','monitor')",
+        data.id,
+      );
       assert(target, 'Account not found.', 404);
       assert(
         !(await one(
@@ -574,7 +547,10 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         typeof data.password === 'string' && !!data.password.trim() && data.password.length <= 256,
         'Enter a nonblank password.',
       );
-      const target = await one('SELECT id,password_hash FROM users WHERE id=?', data.id);
+      const target = await one(
+        "SELECT id,password_hash FROM users WHERE id=? AND employee_id IS NULL AND role IN('admin','concierge','it','monitor')",
+        data.id,
+      );
       assert(target, 'Account not found.', 404);
       if (data.current_password !== undefined && data.current_password !== '') {
         assert(

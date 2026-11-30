@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { configureTestDatabase } from './database-fixture.ts';
 await configureTestDatabase('it-security');
-const { all, one, run, hashPassword, verifyPassword } = await import('../src/lib/db.ts');
+const { all, one, run, hashPassword, verifyPassword, tokenHash } = await import('../src/lib/db.ts');
 const { login, changePassword, sessionUser } = await import('../src/lib/accounts.ts');
 const { mutate, snapshot } = await import('../src/lib/service.ts');
 const users: any[] = [];
-for (const role of ['it', 'admin', 'concierge', 'monitor', 'employee']) {
+for (const role of ['it', 'admin', 'concierge', 'monitor']) {
   const user = {
     id: randomUUID(),
     email: role + '@it-security.test',
@@ -62,7 +62,7 @@ test('IT sets passwords for every other role, revokes target sessions and record
   const audit = await all(
     "SELECT before_value,after_value,reason FROM audit_logs WHERE action='account.password_reset'",
   );
-  assert.equal(audit.length, 4);
+  assert.equal(audit.length, 3);
   assert(
     audit.every(
       (a) => a.before_value === null && a.after_value === null && a.reason === 'Password set by IT',
@@ -80,7 +80,7 @@ test('IT sets passwords for every other role, revokes target sessions and record
 
 test('IT retains read-only schedule access and gets only safe account-management fields', async () => {
   const view = await snapshot(it);
-  assert.equal(view.accounts.length, 5);
+  assert.equal(view.accounts.length, 4);
   assert(!JSON.stringify(view).includes('password_hash'));
   assert(!view.employees && !view.leaves && !view.audit && !view.retention_settings);
   for (const action of ['schedule.save', 'schedule.delete', 'employee.save', 'settings.save'])
@@ -169,7 +169,7 @@ test('only IT changes login names; renaming preserves passwords and roles and re
   assert.equal(JSON.parse(log.after_value).login_name, 'it.owner');
 });
 
-test('editing an employee profile cannot overwrite its IT-managed login name', async () => {
+test('editing a staff profile does not create a login or alter department accounts', async () => {
   const department = randomUUID();
   await run('INSERT INTO departments VALUES(?,?,1)', department, 'Login profile test');
   const record = {
@@ -181,21 +181,66 @@ test('editing an employee profile cannot overwrite its IT-managed login name', a
     email: 'profile@it-security.test',
     hired_on: '2026-01-01',
   };
+  const accountBefore = await one('SELECT * FROM users WHERE id=?', it.id);
   const created = await mutate(users[1], 'employee.save', record);
   const employee = await one('SELECT * FROM employees WHERE code=?', record.code);
-  const account = await one('SELECT id FROM users WHERE employee_id=?', employee.id);
-  await mutate(it, 'account.login.set', { id: account.id, login_name: 'staff.login' });
+  assert.equal(await one('SELECT id FROM users WHERE employee_id=?', employee.id), undefined);
+  assert.equal(created.temporary_password, undefined);
   await mutate(users[1], 'employee.save', {
     ...record,
     id: employee.id,
     email: 'updated@it-security.test',
   });
-  assert.equal((await one('SELECT email FROM users WHERE id=?', account.id)).email, 'staff.login');
+  assert.deepEqual(await one('SELECT * FROM users WHERE id=?', it.id), accountBefore);
   assert.equal(
     (await one('SELECT email FROM employees WHERE id=?', employee.id)).email,
     'updated@it-security.test',
   );
-  assert.equal((await login('staff.login', created.temporary_password)).user.id, account.id);
+});
+
+test('legacy employee credentials and sessions cannot sign in or appear in IT account management', async () => {
+  const department = await one('SELECT id FROM departments WHERE active=1 LIMIT 1');
+  await mutate(users[1], 'employee.save', {
+    code: '00001234',
+    first_name: 'Legacy',
+    last_name: 'Staff',
+    email: 'legacy-staff@example.test',
+    department_id: department.id,
+    position: 'Staff',
+    hired_on: '2026-01-01',
+  });
+  const employee = await one("SELECT * FROM employees WHERE code='00001234'");
+  const id = randomUUID(),
+    token = 'b'.repeat(43),
+    password = 'Legacy fixture password';
+  await run(
+    'INSERT INTO users VALUES(?,?,?,?,?,?,1,0)',
+    id,
+    employee.email,
+    hashPassword(password),
+    'employee',
+    employee.id,
+    'Legacy Staff',
+  );
+  await run(
+    'INSERT INTO sessions VALUES(?,?,?)',
+    tokenHash(token),
+    id,
+    new Date(Date.now() + 3600000).toISOString(),
+  );
+  await assert.rejects(login(employee.email, password), /incorrect/);
+  assert.equal(await sessionUser(token), null);
+  assert(!(await snapshot(it)).accounts.some((a: any) => a.id === id));
+  for (const [action, data] of [
+    ['account.password.set', { id, password: 'new' }],
+    ['account.login.set', { id, login_name: 'legacy.login' }],
+    ['employee.reset', { id: employee.id }],
+  ] as const)
+    await assert.rejects(mutate(it, action, data), /not found|do not have system logins/);
+  await mutate(users[1], 'employee.save', { ...employee, position: 'Supervisor', active: true });
+  assert.equal((await one('SELECT active FROM users WHERE id=?', id)).active, 0);
+  assert.equal((await one('SELECT count(*) n FROM sessions WHERE user_id=?', id)).n, 0);
+  assert.equal((await one('SELECT active FROM employees WHERE id=?', employee.id)).active, 1);
 });
 
 test('the department password form checks a supplied current password and still allows IT recovery', async () => {
