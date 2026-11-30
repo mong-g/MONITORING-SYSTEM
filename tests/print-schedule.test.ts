@@ -129,8 +129,9 @@ test('print document is a fixed cutoff with full cell colors, history and no liv
   assert(html.includes('+1 DAY'));
   assert(html.includes('DRAFT'));
   assert(html.includes('OFFICIAL COPY'));
-  assert(html.includes('Developed by Elijah Ortega'));
   for (const secret of [
+    'Developed by Elijah Ortega',
+    ...data.employees.map((employee) => employee.code),
     'private@example.test',
     '+639123456789',
     'Private leave reason',
@@ -166,6 +167,8 @@ test('print search and monitoring preserve published-only access without showing
   assert(!html.includes('1415H'));
   assert(!html.includes('Archived History'));
   assert(html.includes('2100H – 0600H'));
+  assert(!html.includes('Developed by Elijah Ortega'));
+  assert(!html.includes(data.employees[0].code));
 });
 
 test('print headings, names and notes cannot inject HTML or scripts', () => {
