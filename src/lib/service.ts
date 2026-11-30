@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { all, one, run, transaction, hashPassword, tokenHash, verifyPassword } from './db.ts';
 import { today, addDays, shiftBounds, attendanceState, overlaps, type Row } from './domain.ts';
-import { inputError, type InputRule } from './validation.ts';
+import { formatPhilippineMobile, inputError, type InputRule } from './validation.ts';
 import { pruneForNewSchedule } from './retention.ts';
 export class AppError extends Error {
   status: number;
@@ -422,7 +422,9 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
         last = typedText(data.last_name, 'last name', 'person-name', 80),
         email = text(data.email, 'email', 200).toLowerCase(),
         position = typedText(data.position, 'job position', 'letters', 120),
-        contact = typedText(data.contact ?? '', 'contact number', 'contact', 15, false),
+        contact = formatPhilippineMobile(
+          typedText(data.contact ?? '', 'contact number', 'contact', 15, false),
+        ),
         hired = date(data.hired_on);
       assert(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'Enter a valid email address.');
       assert(
@@ -1159,7 +1161,9 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     }
     if (action === 'profile.save') {
       requireRole(user, 'employee');
-      const contact = typedText(data.contact ?? '', 'contact number', 'contact', 15, false);
+      const contact = formatPhilippineMobile(
+        typedText(data.contact ?? '', 'contact number', 'contact', 15, false),
+      );
       await run('UPDATE employees SET contact=? WHERE id=?', contact, user.employee_id);
       await audit(user, 'profile.updated', user.employee_id, null, { field: 'contact' });
       return { message: 'Contact information saved.' };

@@ -317,6 +317,10 @@ test('invalid employee field types cannot be saved and leave the employee and ac
     { first_name: 'Test123' },
     { last_name: 'Employee9' },
     { contact: '0912abc6789' },
+    { contact: '912345678' },
+    { contact: '91234567890' },
+    { contact: '08123456789' },
+    { contact: '+649123456789' },
     { position: 'Technician123' },
     { code: 'IT@001' },
     { code: '1234567' },
@@ -337,7 +341,7 @@ test('invalid employee field types cannot be saved and leave the employee and ac
   );
   assert.equal(
     (await one('SELECT contact FROM employees WHERE id=?', e.employee_id)).contact,
-    '09123456789',
+    '+639123456789',
   );
   assert.equal((await one('SELECT name FROM users WHERE id=?', e.id)).name, 'José Employee');
 });

@@ -102,12 +102,38 @@
     position: static !important;
     min-width: 0 !important;
     max-width: none !important;
-    border: 0.25mm solid #333;
+    border: 0.25mm solid #333 !important;
     padding: 0;
     color: #111;
     font-size: 7pt;
     box-shadow: none !important;
     overflow-wrap: anywhere;
+    background-clip: padding-box;
+  }
+  .roster-assignment[data-print-color='morning'] {
+    --roster-print-color: #f4b183;
+  }
+  .roster-assignment[data-print-color='afternoon'] {
+    --roster-print-color: #a9d18e;
+  }
+  .roster-assignment[data-print-color='night'] {
+    --roster-print-color: #00b0f0;
+  }
+  .roster-assignment[data-print-color='office'] {
+    --roster-print-color: #b9dde4;
+  }
+  .roster-assignment[data-print-color='off'] {
+    --roster-print-color: #ffdd66;
+  }
+  .roster-assignment[data-print-color='leave'] {
+    --roster-print-color: #e6d7f5;
+  }
+  .roster-assignment[data-print-color='absent'] {
+    --roster-print-color: #f6c8c8;
+  }
+  .roster-table td.roster-assignment[data-print-color] {
+    background: var(--roster-print-color) !important;
+    vertical-align: top;
   }
   .roster-table .roster-title-row > th > div {
     position: static;

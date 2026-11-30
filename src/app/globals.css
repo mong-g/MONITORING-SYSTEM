@@ -3096,3 +3096,26 @@ td small {
 .account-table td:nth-child(2) {
   display: table-cell;
 }
+.contact-number-field {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: stretch;
+}
+.contact-country-code {
+  display: grid;
+  place-items: center;
+  flex: 0 0 56px;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 8px 0 0 8px;
+  background: #dfba7212;
+  color: var(--gold);
+  font-size: 14px;
+}
+.contact-number-field input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  border-radius: 0 8px 8px 0;
+}

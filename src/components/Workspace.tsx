@@ -1,5 +1,6 @@
 'use client';
 import ValidatedForm from './ValidatedForm';
+import ContactNumberInput from './ContactNumberInput';
 import { fetchWithTimeout, readApiResponse } from '@/lib/client-api';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -2005,16 +2006,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   }}
                 >
                   <Field label="Contact number">
-                    <input
-                      name="contact"
-                      type="tel"
-                      inputMode="numeric"
-                      data-input-rule="contact"
-                      data-field-label="Contact number"
-                      maxLength={15}
-                      defaultValue={data.profile.contact}
-                      placeholder="Digits only, e.g. 09123456789"
-                    />
+                    <ContactNumberInput defaultValue={data.profile.contact} />
                   </Field>
                   <p className="form-note">
                     Contact your administrator to update your work identity or department.
@@ -2272,16 +2264,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   />
                 </Field>
                 <Field label="Contact number">
-                  <input
-                    name="contact"
-                    type="tel"
-                    inputMode="numeric"
-                    data-input-rule="contact"
-                    data-field-label="Contact number"
-                    defaultValue={modal.row?.contact}
-                    maxLength={15}
-                    placeholder="Digits only, e.g. 09123456789"
-                  />
+                  <ContactNumberInput defaultValue={modal.row?.contact} />
                 </Field>
                 <Field label="Department">
                   <select

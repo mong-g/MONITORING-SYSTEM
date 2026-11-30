@@ -204,7 +204,7 @@ export default function DepartmentRoster({
         <button
           className="secondary"
           onClick={() => window.print()}
-          disabled={loading || !department}
+          disabled={loading || busy || !department}
         >
           <Printer size={16} />
           Print schedule
@@ -393,7 +393,17 @@ export default function DepartmentRoster({
                         l.ends_on >= date,
                     );
                     return (
-                      <td key={date} className="roster-assignment">
+                      <td
+                        key={date}
+                        className="roster-assignment"
+                        data-print-color={
+                          leave
+                            ? 'leave'
+                            : shifts.length
+                              ? rosterColor(shifts[shifts.length - 1])
+                              : undefined
+                        }
+                      >
                         <time
                           dateTime={date}
                           className={`roster-cell-date${date === data.today ? ' roster-today' : ''}`}
