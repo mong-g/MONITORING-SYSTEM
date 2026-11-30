@@ -1,5 +1,45 @@
 import { addDays, overlaps, shiftBounds, TIMEZONE, type Row } from './domain.ts';
 
+export function parseRosterOrder(value: string | undefined): string[] {
+  try {
+    const ids = JSON.parse(value || '[]');
+    return Array.isArray(ids) && ids.every((id) => typeof id === 'string')
+      ? [...new Set<string>(ids)]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function sortRosterEmployees(data: Row, departmentId: string, employees: Row[]): Row[] {
+  const rank = new Map<string, number>(
+    (data.roster_order?.[departmentId] || []).map((id: string, index: number) => [id, index]),
+  );
+  return [...employees].sort(
+    (a, b) =>
+      (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+      `${a.first_name} ${a.last_name}`.localeCompare(`${b.first_name} ${b.last_name}`, 'en') ||
+      String(a.id).localeCompare(String(b.id)),
+  );
+}
+
+export function moveRosterEmployee(ids: string[], from: string, to: string): string[] {
+  const source = ids.indexOf(from),
+    target = ids.indexOf(to);
+  if (source < 0 || target < 0 || source === target) return [...ids];
+  const reordered = [...ids];
+  reordered.splice(source, 1);
+  reordered.splice(target, 0, from);
+  return reordered;
+}
+
+// Reorder only the supplied rows, keeping hidden/inactive employees in their existing slots.
+export function mergeRosterOrder(current: string[], reordered: string[]): string[] {
+  const changed = new Set(reordered);
+  let index = 0;
+  return current.map((id) => (changed.has(id) ? reordered[index++] : id));
+}
+
 export type CompanyCutoff = { start: string; end: string; days: number; kind: '26-10' | '11-25' };
 
 function adjacentMonth(month: string, offset: number) {

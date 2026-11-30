@@ -105,6 +105,39 @@ const staffCreated = await post(
 assert.equal(staffCreated.status, 200);
 assert.equal((await staffCreated.json()).temporary_password, undefined);
 assert.equal((await data(it)).accounts.length, itData.accounts.length);
+const orderDepartment = adminData.departments.find((d) => d.name === 'IT').id;
+for (const actor of [admin, concierge, marketing]) {
+  const current = await data(actor);
+  const previous = current.roster_order?.[orderDepartment] || [];
+  const ids = previous.length
+    ? previous
+    : current.employees.filter((e) => e.department_id === orderDepartment).map((e) => e.id);
+  const reordered = [...ids].reverse();
+  const saved = await post(
+    '/api/action',
+    {
+      action: 'roster.reorder',
+      data: { department_id: orderDepartment, employee_ids: reordered, previous_order: previous },
+    },
+    actor,
+  );
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await data(monitor)).roster_order[orderDepartment], reordered);
+}
+for (const actor of [it, monitor])
+  assert.equal(
+    (
+      await post(
+        '/api/action',
+        {
+          action: 'roster.reorder',
+          data: { department_id: orderDepartment, employee_ids: [], previous_order: [] },
+        },
+        actor,
+      )
+    ).status,
+    403,
+  );
 const printQuery = new URLSearchParams({
   department: adminData.departments.find((d) => d.name === 'IT').id,
   date: adminData.selected,
@@ -121,6 +154,7 @@ for (const cookie of [admin, concierge, marketing, monitor]) {
   assert(!html.includes('_next/'));
   assert(!html.includes('setInterval'));
   assert(!html.includes('employee@runtime.test'));
+  assert(html.indexOf('Staff Only') < html.indexOf('Runtime Employee'));
   const nonce = printed.headers.get('content-security-policy').match(/'nonce-([^']+)'/)[1];
   assert(html.includes('nonce="' + nonce + '"'));
   const pdfResponse = await request('/print/schedule?' + printQuery + '&format=pdf', {
@@ -267,5 +301,5 @@ await Promise.all(
 );
 assert.equal((await request('/api/data', { headers: { Cookie: admin } })).status, 401);
 console.log(
-  'Runtime checks passed: department roles including Marketing, staff-only employee creation, blocked employee login, print/PDF coverage checks, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
+  'Runtime checks passed: department roles including Marketing, saved employee row ordering, staff-only employee creation, blocked employee login, print/PDF coverage checks, security headers/CSP, CSRF/body limits, private data, attendance overrides, storage access, redirects, 404 and logout.',
 );

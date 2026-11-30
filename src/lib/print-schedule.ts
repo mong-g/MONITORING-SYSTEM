@@ -9,6 +9,7 @@ import {
   rosterLabel,
   rosterLeaveConflict,
   rosterPeriod,
+  sortRosterEmployees,
 } from './roster.ts';
 
 function escape(value: unknown) {
@@ -111,7 +112,16 @@ export function printScheduleData(data: Row, departmentId: string, date: string,
   );
   const settings = data.roster_settings?.find((s: Row) => s.department_id === departmentId);
   const title = settings?.title || `ONYX CASINO ${department.name} DEPARTMENT WORKING SCHEDULE`;
-  return { department, period, dates, employees, assigned, leaves, settings, title };
+  return {
+    department,
+    period,
+    dates,
+    employees: sortRosterEmployees(data, departmentId, employees),
+    assigned,
+    leaves,
+    settings,
+    title,
+  };
 }
 
 // Render a frozen document without dashboard scripts, polling, containment or glass effects.

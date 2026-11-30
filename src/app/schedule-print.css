@@ -279,6 +279,12 @@
   .roster-shift svg {
     display: none !important;
   }
+  .roster-row-handle {
+    display: block;
+  }
+  .roster-row-handle svg {
+    display: none;
+  }
   .roster-sheet-notes,
   .roster-legend,
   .print-watermark {

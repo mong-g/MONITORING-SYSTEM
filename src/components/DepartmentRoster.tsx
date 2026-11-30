@@ -9,6 +9,7 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  GripVertical,
   LockKeyhole,
   Pencil,
   Plus,
@@ -28,6 +29,8 @@ import {
   rosterLabel,
   rosterLeaveConflict,
   rosterPeriod,
+  sortRosterEmployees,
+  moveRosterEmployee,
 } from '@/lib/roster';
 
 type Props = {
@@ -41,6 +44,7 @@ type Props = {
   onAbsent: (row: Row) => void;
   onLeave: (row: Row) => void;
   onSaveSettings: (values: Row) => Promise<boolean | undefined>;
+  onReorder: (values: Row) => Promise<boolean | undefined>;
   busy: boolean;
 };
 
@@ -55,6 +59,7 @@ export default function DepartmentRoster({
   onAbsent,
   onLeave,
   onSaveSettings,
+  onReorder,
   busy,
 }: Props) {
   const [departmentId, setDepartmentId] = useState<string>(
@@ -72,6 +77,38 @@ export default function DepartmentRoster({
     message?: string;
   } | null>(null);
   const printRequest = useRef(0);
+  const [localOrder, setLocalOrder] = useState<string[] | null>(null);
+  const [draggedId, setDraggedId] = useState('');
+  const [dropId, setDropId] = useState('');
+  const [orderSaving, setOrderSaving] = useState(false);
+  const [orderMessage, setOrderMessage] = useState('');
+  const reorderPending = useRef(false);
+  const keyboardFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (busy || orderSaving || !keyboardFocus.current) return;
+    const handle = document.querySelector<HTMLButtonElement>(
+      `[data-roster-employee="${CSS.escape(keyboardFocus.current)}"] .roster-row-handle`,
+    );
+    if (handle && !handle.disabled) {
+      handle.focus();
+      keyboardFocus.current = null;
+    }
+  }, [busy, orderSaving, data.roster_order]);
+  const pointerDrag = useRef<{
+    id: string;
+    over: string;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
+  useEffect(() => {
+    pointerDrag.current = null;
+    keyboardFocus.current = null;
+    setDraggedId('');
+    setDropId('');
+    setLocalOrder(null);
+    setOrderMessage('');
+  }, [departmentId, start, search]);
   useEffect(() => {
     if (!data.departments.some((d: Row) => d.id === departmentId))
       setDepartmentId(data.departments.find((d: Row) => d.active)?.id || '');
@@ -96,20 +133,26 @@ export default function DepartmentRoster({
   );
   const settings = data.roster_settings?.find((s: Row) => s.department_id === departmentId);
   const leaves = data.roster_leaves || data.leaves || [];
-  const employees = (data.employees || data.rows).filter(
-    (e: Row) =>
-      e.department_id === departmentId &&
-      (e.active ||
-        data.schedules.some(
-          (s: Row) =>
-            s.employee_id === e.id &&
-            s.work_date >= cutoffStart &&
-            s.work_date <= end &&
-            s.state !== 'cancelled',
-        )) &&
-      `${e.first_name} ${e.last_name} ${e.code} ${e.position}`
-        .toLowerCase()
-        .includes(search.toLowerCase()),
+  const employees = sortRosterEmployees(
+    localOrder
+      ? { ...data, roster_order: { ...data.roster_order, [departmentId]: localOrder } }
+      : data,
+    departmentId,
+    (data.employees || data.rows).filter(
+      (e: Row) =>
+        e.department_id === departmentId &&
+        (e.active ||
+          data.schedules.some(
+            (s: Row) =>
+              s.employee_id === e.id &&
+              s.work_date >= cutoffStart &&
+              s.work_date <= end &&
+              s.state !== 'cancelled',
+          )) &&
+        `${e.first_name} ${e.last_name} ${e.code} ${e.position}`
+          .toLowerCase()
+          .includes(search.toLowerCase()),
+    ),
   );
   const assigned = new Map<string, Row[]>();
   for (const s of data.schedules) {
@@ -118,6 +161,41 @@ export default function DepartmentRoster({
     assigned.set(key, [...(assigned.get(key) || []), s]);
   }
   const loading = data.selected !== cutoffStart;
+  const canReorder =
+    !readOnly && !loading && !busy && !checkingPrint && !orderSaving && employees.length > 1;
+  function cancelDrag() {
+    pointerDrag.current = null;
+    setDraggedId('');
+    setDropId('');
+  }
+  async function reorder(from: string, to: string) {
+    if (!canReorder || reorderPending.current || from === to) return;
+    const next = moveRosterEmployee(
+      employees.map((e) => e.id),
+      from,
+      to,
+    );
+    reorderPending.current = true;
+    setOrderSaving(true);
+    setLocalOrder(next);
+    setOrderMessage('Saving employee row order.');
+    try {
+      const saved = await onReorder({
+        department_id: departmentId,
+        employee_ids: next,
+        previous_order: data.roster_order?.[departmentId] || [],
+      });
+      setOrderMessage(
+        saved
+          ? 'Employee row order saved.'
+          : 'Could not save employee order. The previous order has been restored.',
+      );
+    } finally {
+      setLocalOrder(null);
+      setOrderSaving(false);
+      reorderPending.current = false;
+    }
+  }
   async function openPrintPreview() {
     if (checkingPrint || loading || busy || !department) return;
     const requestId = ++printRequest.current;
@@ -257,7 +335,7 @@ export default function DepartmentRoster({
         <button
           className="secondary"
           onClick={() => void openPrintPreview()}
-          disabled={loading || busy || checkingPrint || !department}
+          disabled={loading || busy || checkingPrint || orderSaving || !department}
           aria-busy={checkingPrint}
         >
           <Printer size={16} />
@@ -372,9 +450,14 @@ export default function DepartmentRoster({
             ? 'Loading selected dates…'
             : readOnly
               ? 'View published shifts. Dates use Philippine time.'
-              : 'Click a shift or empty cell to edit. Dates use Philippine time.'}
+              : orderSaving
+                ? 'Saving employee order…'
+                : 'Drag an employee name to reorder. Click a shift or empty cell to edit.'}
         </span>
       </div>
+      <span className="sr-only" role="status" aria-live="polite">
+        {orderMessage}
+      </span>
       <div className="roster-search-row">
         <div className="search-field">
           <Search size={17} />
@@ -472,12 +555,91 @@ export default function DepartmentRoster({
             </thead>
             <tbody>
               {employees.map((e: Row, index: number) => (
-                <tr key={e.id}>
+                <tr
+                  key={e.id}
+                  data-roster-employee={e.id}
+                  className={`${draggedId === e.id ? 'roster-row-dragging' : ''} ${dropId === e.id && draggedId !== e.id ? 'roster-row-drop' : ''}`}
+                >
                   <td className="roster-sticky-number">{index + 1}</td>
                   <th scope="row" className="roster-sticky-name">
-                    <strong>
-                      {e.first_name} {e.last_name}
-                    </strong>
+                    {readOnly ? (
+                      <strong>
+                        {e.first_name} {e.last_name}
+                      </strong>
+                    ) : (
+                      <button
+                        type="button"
+                        className="roster-row-handle"
+                        disabled={!canReorder}
+                        aria-label={`Move ${e.first_name} ${e.last_name}`}
+                        title="Drag to reorder. Use Arrow Up or Arrow Down on the keyboard."
+                        onPointerDown={(event) => {
+                          if (!canReorder || event.button !== 0) return;
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                          pointerDrag.current = {
+                            id: e.id,
+                            over: e.id,
+                            x: event.clientX,
+                            y: event.clientY,
+                            moved: false,
+                          };
+                          setDraggedId(e.id);
+                          setDropId(e.id);
+                        }}
+                        onPointerMove={(event) => {
+                          const drag = pointerDrag.current;
+                          if (!drag || drag.id !== e.id) return;
+                          if (
+                            Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6 &&
+                            !drag.moved
+                          )
+                            return;
+                          drag.moved = true;
+                          const target = document
+                            .elementFromPoint(event.clientX, event.clientY)
+                            ?.closest('[data-roster-employee]')
+                            ?.getAttribute('data-roster-employee');
+                          if (target && employees.some((employee) => employee.id === target)) {
+                            drag.over = target;
+                            setDropId(target);
+                          }
+                          const scroll = event.currentTarget.closest('.roster-scroll');
+                          if (scroll) {
+                            const bounds = scroll.getBoundingClientRect();
+                            if (event.clientY < bounds.top + 65) scroll.scrollBy(0, -20);
+                            else if (event.clientY > bounds.bottom - 55) scroll.scrollBy(0, 20);
+                          }
+                          if (event.clientY < 90) window.scrollBy(0, -20);
+                          else if (event.clientY > window.innerHeight - 70) window.scrollBy(0, 20);
+                        }}
+                        onPointerUp={(event) => {
+                          const drag = pointerDrag.current;
+                          if (event.currentTarget.hasPointerCapture(event.pointerId))
+                            event.currentTarget.releasePointerCapture(event.pointerId);
+                          cancelDrag();
+                          if (drag?.moved) void reorder(drag.id, drag.over);
+                        }}
+                        onPointerCancel={cancelDrag}
+                        onLostPointerCapture={cancelDrag}
+                        onKeyDown={async (event) => {
+                          if (event.key === 'Escape') {
+                            cancelDrag();
+                            return;
+                          }
+                          if (!['ArrowUp', 'ArrowDown'].includes(event.key) || !canReorder) return;
+                          event.preventDefault();
+                          const destination = employees[index + (event.key === 'ArrowUp' ? -1 : 1)];
+                          if (!destination) return;
+                          keyboardFocus.current = e.id;
+                          await reorder(e.id, destination.id);
+                        }}
+                      >
+                        <GripVertical size={15} aria-hidden="true" />
+                        <strong>
+                          {e.first_name} {e.last_name}
+                        </strong>
+                      </button>
+                    )}
                     <span>{e.position}</span>
                     <small>
                       {e.code}

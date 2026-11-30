@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { all, one, run, transaction, hashPassword, tokenHash, verifyPassword } from './db.ts';
+import {
+  all,
+  one,
+  run,
+  transaction,
+  hashPassword,
+  tokenHash,
+  verifyPassword,
+  isPostgres,
+} from './db.ts';
+import { mergeRosterOrder, parseRosterOrder, sortRosterEmployees } from './roster.ts';
 import { today, addDays, shiftBounds, attendanceState, overlaps, type Row } from './domain.ts';
 import { formatPhilippineMobile, inputError, type InputRule } from './validation.ts';
 import { pruneForNewSchedule } from './retention.ts';
@@ -91,6 +101,11 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     (await all('SELECT key,value FROM system_settings')).map((s) => [s.key, s.value]),
   );
   const grace = Number(settings.grace_minutes ?? 5);
+  const rosterOrder = Object.fromEntries(
+    Object.entries(settings)
+      .filter(([key]) => key.startsWith('roster_order.'))
+      .map(([key, value]) => [key.slice('roster_order.'.length), parseRosterOrder(String(value))]),
+  );
   // Fetch the day's assignments and attendance in batches; query count does not grow per employee.
   const candidatesAll = await all(
     `SELECT s.* FROM schedules s JOIN employees e ON e.id=s.employee_id WHERE s.state='published' AND s.work_date BETWEEN ? AND ? ${user.role === 'employee' ? 'AND s.employee_id=?' : 'AND e.active=1'} ORDER BY s.starts_at`,
@@ -204,6 +219,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     departments: await all('SELECT * FROM departments ORDER BY name'),
     grace_minutes: grace,
   };
+  if (user.role !== 'employee') result.roster_order = rosterOrder;
   if (['monitor', 'it'].includes(user.role)) {
     const published = await all(
       `SELECT s.*,e.first_name||' '||e.last_name employee_name,e.code,d.name department,(SELECT a.confirmation FROM attendance_records a WHERE a.schedule_id=s.id) attendance_confirmation FROM schedules s JOIN employees e ON e.id=s.employee_id JOIN departments d ON d.id=e.department_id WHERE s.state='published' AND e.active=1 AND s.work_date BETWEEN ? AND ? ORDER BY s.starts_at`,
@@ -283,6 +299,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'employee.save',
     'department.save',
     'roster.settings.save',
+    'roster.reorder',
     'schedule.save',
     'schedule.delete',
     'schedule.state',
@@ -310,6 +327,7 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'account.login.set': ['id'],
     'department.delete': ['id'],
     'roster.settings.save': ['department_id'],
+    'roster.reorder': ['department_id'],
     'schedule.save': ['employee_id'],
     'schedule.delete': ['id'],
     'schedule.state': ['id'],
@@ -609,6 +627,61 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       );
       await audit(user, 'department.saved', id, old, { name, active });
       return { message: 'Department saved.' };
+    }
+    if (action === 'roster.reorder') {
+      const department = await one(
+        `SELECT id FROM departments WHERE id=?${isPostgres() ? ' FOR UPDATE' : ''}`,
+        data.department_id,
+      );
+      assert(department, 'Department not found.', 404);
+      const ids = data.employee_ids;
+      assert(
+        Array.isArray(ids) &&
+          ids.length > 0 &&
+          ids.length <= 1000 &&
+          ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 100) &&
+          new Set(ids).size === ids.length,
+        'Choose a valid employee row order.',
+      );
+      const key = 'roster_order.' + data.department_id;
+      const saved = parseRosterOrder(
+        (await one('SELECT value FROM system_settings WHERE key=?', key))?.value,
+      );
+      assert(
+        JSON.stringify(data.previous_order) === JSON.stringify(saved),
+        'The employee order changed on another device. Refresh the schedule and try again.',
+        409,
+      );
+      const employees = await all(
+        'SELECT id,first_name,last_name FROM employees WHERE department_id=?',
+        data.department_id,
+      );
+      const allowed = new Set(employees.map((e) => e.id));
+      assert(
+        ids.every((id) => allowed.has(id)),
+        'Every reordered employee must belong to this department.',
+      );
+      const current = sortRosterEmployees(
+        { roster_order: { [data.department_id]: saved } },
+        data.department_id,
+        employees,
+      ).map((e) => e.id);
+      const next = mergeRosterOrder(current, ids);
+      if (JSON.stringify(next) === JSON.stringify(current))
+        return { message: 'Employee order is unchanged.' };
+      await run(
+        'INSERT INTO system_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+        key,
+        JSON.stringify(next),
+      );
+      await audit(
+        user,
+        'roster.order.updated',
+        data.department_id,
+        { employee_ids: current },
+        { employee_ids: next },
+      );
+      return { message: 'Employee row order saved.' };
     }
     if (action === 'roster.settings.save') {
       requireRole(user, 'admin', 'concierge');

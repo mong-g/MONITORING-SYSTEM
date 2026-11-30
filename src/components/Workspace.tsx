@@ -1479,6 +1479,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   onStartChange={setSelected}
                   busy={busy}
                   onSaveSettings={(values) => action('roster.settings.save', values)}
+                  onReorder={(values) => action('roster.reorder', values)}
                   onRemove={removeSchedule}
                   onInactiveEmployee={(row) => setModal({ kind: 'inactiveEmployee', row })}
                   onAbsent={(row) => setModal({ kind: 'adjust', row, confirmation: 'absent' })}

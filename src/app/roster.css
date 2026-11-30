@@ -282,6 +282,42 @@
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+.roster-row-handle {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.roster-row-handle svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--gold);
+}
+.roster-row-handle:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 4px;
+}
+.roster-row-handle:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.roster-row-dragging .roster-row-handle {
+  cursor: grabbing;
+}
+.roster-row-drop .roster-sticky-name {
+  outline: 2px solid var(--gold);
+  outline-offset: -3px;
+}
 .roster-table .roster-sticky-name span {
   display: block;
   font-size: 12px;
