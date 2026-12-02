@@ -31,6 +31,10 @@ export function shiftBounds(date: string, start: string, end: string) {
 export function overlaps(a: string, b: string, c: string, d: string) {
   return a < d && b > c;
 }
+export function isPresentOnWorkDate(row: Row, workDate: string) {
+  // Overnight attendance belongs to the date on which the displayed shift starts.
+  return row.status === 'Present' && row.schedule?.work_date === workDate;
+}
 export function attendanceState(
   schedule: Row | undefined,
   record: Row | undefined,

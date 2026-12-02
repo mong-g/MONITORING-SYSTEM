@@ -48,7 +48,7 @@ import {
   CircleAlert,
   Radio,
 } from 'lucide-react';
-import { addDays, today, type Row } from '@/lib/domain';
+import { addDays, today, isPresentOnWorkDate, type Row } from '@/lib/domain';
 type Icon = typeof Users;
 const nav: Record<string, { view: string; label: string; icon: Icon }[]> = {
   monitor: [
@@ -374,13 +374,15 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           (!status ||
             (status === 'Scheduled'
               ? r.shifts.some((s: Row) => s.type !== 'day_off')
-              : r.status === status)) &&
+              : status === 'Present'
+                ? isPresentOnWorkDate(r, selected)
+                : r.status === status)) &&
           (!duty || r.availability === duty),
       ),
-    [rows, search, department, status, duty],
+    [rows, search, department, status, duty, selected],
   );
   const onDuty = rows.filter((r) => r.availability === 'Currently On Duty').length,
-    present = rows.filter((r) => r.shifts.some((s: Row) => s.status === 'Present')).length,
+    present = rows.filter((r) => isPresentOnWorkDate(r, selected)).length,
     scheduled = rows.filter((r) => r.shifts.some((s: Row) => s.type !== 'day_off')).length;
   useEffect(() => {
     setPage((current) => Math.min(current, Math.max(0, Math.ceil(filtered.length / 8) - 1)));
@@ -2207,6 +2209,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           {modal.kind === 'employee' && (
             <ValidatedForm
               className="form-body"
+              autoComplete="off"
               onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
@@ -2265,6 +2268,7 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
                   <input
                     name="email"
                     type="email"
+                    autoComplete="off"
                     defaultValue={modal.row?.email}
                     maxLength={200}
                     required

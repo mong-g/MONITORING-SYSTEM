@@ -7,7 +7,7 @@ await configureTestDatabase('service');
 const { run, one, all, transaction, hashPassword, verifyPassword, tokenHash } =
   await import('../src/lib/db.ts');
 const { mutate, snapshot } = await import('../src/lib/service.ts');
-const { shiftBounds } = await import('../src/lib/domain.ts');
+const { shiftBounds, isPresentOnWorkDate } = await import('../src/lib/domain.ts');
 const now = new Date('2026-11-24T04:00:00Z'),
   dep = randomUUID(),
   admin = { id: randomUUID(), role: 'admin', name: 'Test Admin', employee_id: null },
@@ -1295,6 +1295,42 @@ test('completed overnight presence never marks the next night shift as already p
           (shift: any) => shift.work_date === '2026-11-23' && shift.status === 'Present',
         ),
       );
+    }
+  }
+});
+
+test('Present counts use the shift work date while overnight duty crosses midnight', async () => {
+  const nightOnly = await employee();
+  const consecutiveNights = await employee();
+  const morning = await employee();
+  for (const e of [nightOnly, consecutiveNights])
+    await schedule(e, { work_date: '2026-11-23', start_time: '21:00', end_time: '06:00' });
+  await schedule(consecutiveNights, { start_time: '21:00', end_time: '06:00' });
+  await schedule(morning, { start_time: '06:00', end_time: '15:00' });
+  const ids = [nightOnly.employee_id, consecutiveNights.employee_id, morning.employee_id];
+  for (const actor of [admin, monitor]) {
+    for (const [at, presentIds, onDutyCount] of [
+      ['2026-11-23T21:59:59Z', [], 2], // 05:59:59: yesterday's night is still running.
+      ['2026-11-23T22:00:00Z', [morning.employee_id], 1], // 06:00: morning starts.
+      ['2026-11-24T07:00:00Z', [morning.employee_id], 0], // 15:00: present, off duty.
+      ['2026-11-24T13:00:00Z', [consecutiveNights.employee_id, morning.employee_id], 1],
+    ] as const) {
+      const data = await snapshot(actor, '2026-11-24', new Date(at));
+      const rows = data.rows.filter((r: any) => ids.includes(r.id));
+      assert.deepEqual(
+        rows
+          .filter((r: any) => isPresentOnWorkDate(r, data.selected))
+          .map((r: any) => r.id)
+          .sort(),
+        [...presentIds].sort(),
+      );
+      assert.equal(
+        rows.filter((r: any) => r.availability === 'Currently On Duty').length,
+        onDutyCount,
+      );
+      const oldNight = rows.find((r: any) => r.id === nightOnly.employee_id);
+      assert(isPresentOnWorkDate(oldNight, '2026-11-23'));
+      assert(!isPresentOnWorkDate(oldNight, '2026-11-24'));
     }
   }
 });

@@ -40,6 +40,7 @@ export default function Login() {
       <section className="login-form-wrap">
         <ValidatedForm
           className="login-form"
+          autoComplete="off"
           onSubmit={async (e) => {
             e.preventDefault();
             if (pending.current) return;
@@ -51,7 +52,7 @@ export default function Login() {
               const r = await fetchWithTimeout('/api/auth/login', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data),
+                body: JSON.stringify({ email: data.login_name, password: data.password }),
               });
               const result = await readApiResponse(r);
               window.location.href = result.redirect;
@@ -71,9 +72,9 @@ export default function Login() {
           <label>
             Login name
             <input
-              name="email"
+              name="login_name"
               type="text"
-              autoComplete="username"
+              autoComplete="off"
               placeholder="Enter your login name"
               autoCapitalize="none"
               spellCheck={false}
