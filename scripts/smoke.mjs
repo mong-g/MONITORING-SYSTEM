@@ -63,8 +63,18 @@ assert.equal(
 const admin = await signIn('admin'),
   concierge = await signIn('concierge'),
   monitor = await signIn('monitor'),
-  it = await signIn('it'),
   marketing = await signIn('admin', 'marketing@onyx');
+let it = await signIn('it');
+const itSetup = await post(
+  '/api/auth/password',
+  {
+    current_password: credentials.find((c) => c.role === 'it').password,
+    password: 'Isolated runtime IT setup',
+  },
+  it,
+);
+assert.equal(itSetup.status, 200);
+it = itSetup.headers.get('set-cookie').split(';')[0];
 assert.equal(
   (await post('/api/auth/login', { email: 'employee@runtime.test', password: 'not-a-login' }))
     .status,
@@ -79,6 +89,62 @@ const adminData = await data(admin),
   conciergeData = await data(concierge),
   monitorData = await data(monitor),
   itData = await data(it);
+for (const cookie of [admin, concierge, marketing, monitor, it]) {
+  const avatar = { kind: 'icon', icon: 'star', color: 'blue' };
+  const response = await post(
+    '/api/action',
+    { action: 'account.avatar.save', data: { avatar } },
+    cookie,
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual((await data(cookie)).user.avatar, avatar);
+}
+const sharp = (await import('sharp')).default;
+const avatarPhoto =
+  'data:image/jpeg;base64,' +
+  (
+    await sharp({ create: { width: 96, height: 96, channels: 3, background: '#dbc482' } })
+      .jpeg()
+      .toBuffer()
+  ).toString('base64');
+assert.equal(
+  (
+    await post(
+      '/api/action',
+      { action: 'account.avatar.save', data: { avatar: { kind: 'photo', photo: avatarPhoto } } },
+      monitor,
+    )
+  ).status,
+  200,
+);
+assert.equal((await data(monitor)).user.avatar.kind, 'photo');
+assert.equal((await data(admin)).user.avatar.kind, 'icon');
+assert.equal(
+  (
+    await post(
+      '/api/action',
+      {
+        action: 'account.avatar.save',
+        data: { id: adminData.user.id, avatar: { kind: 'initials', color: 'gold' } },
+      },
+      monitor,
+    )
+  ).status,
+  400,
+);
+assert.equal(
+  (
+    await post(
+      '/api/action',
+      {
+        action: 'account.avatar.save',
+        data: { avatar: { kind: 'photo', photo: 'data:image/jpeg;base64,YmFk' } },
+      },
+      monitor,
+    )
+  ).status,
+  400,
+);
 assert(Array.isArray(adminData.employees) && Array.isArray(conciergeData.employees));
 assert(
   !monitorData.employees && !monitorData.accounts && !monitorData.audit && !monitorData.leaves,

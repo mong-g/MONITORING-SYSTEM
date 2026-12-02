@@ -13,6 +13,8 @@ import { mergeRosterOrder, parseRosterOrder, sortRosterEmployees } from './roste
 import { today, addDays, shiftBounds, attendanceState, overlaps, type Row } from './domain.ts';
 import { formatPhilippineMobile, inputError, type InputRule } from './validation.ts';
 import { pruneForNewSchedule } from './retention.ts';
+import { readAccountAvatar, validAccountAvatar } from './account-avatar.ts';
+import { normalizeAvatarPhoto } from './avatar-image.ts';
 export class AppError extends Error {
   status: number;
   constructor(message: string, status = 400) {
@@ -98,7 +100,12 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     ...(user.role === 'employee' ? [user.employee_id] : []),
   );
   const settings = Object.fromEntries(
-    (await all('SELECT key,value FROM system_settings')).map((s) => [s.key, s.value]),
+    (
+      await all(
+        "SELECT key,value FROM system_settings WHERE key NOT LIKE 'account_avatar.%' OR key=?",
+        'account_avatar.' + user.id,
+      )
+    ).map((s) => [s.key, s.value]),
   );
   const grace = Number(settings.grace_minutes ?? 5);
   const rosterOrder = Object.fromEntries(
@@ -208,6 +215,7 @@ export async function snapshot(user: Row, selected = today(), now = new Date()) 
     user: {
       id: user.id,
       name: user.name,
+      avatar: readAccountAvatar(settings['account_avatar.' + user.id]),
       role: user.role,
       employee_id: user.employee_id,
       must_change: user.role === 'it' ? user.must_change : 0,
@@ -307,7 +315,8 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
     'leave.assign',
     'settings.save',
   ];
-  if (['employee.delete', 'employee.restore'].includes(action)) requireRole(user, 'admin');
+  if (action === 'account.avatar.save') requireRole(user, 'admin', 'concierge', 'it', 'monitor');
+  else if (['employee.delete', 'employee.restore'].includes(action)) requireRole(user, 'admin');
   else if (
     ['account.password.set', 'account.login.set', 'employee.reset', 'department.delete'].includes(
       action,
@@ -348,6 +357,40 @@ export async function mutate(user: Row, action: string, data: Row, now = new Dat
       );
   }
   return await transaction(async () => {
+    if (action === 'account.avatar.save') {
+      assert(
+        Object.keys(data).every((key) => key === 'avatar'),
+        'You can only change your own account icon.',
+      );
+      assert(
+        validAccountAvatar(data.avatar),
+        'Choose a valid icon or upload a JPG, PNG, or WebP picture.',
+      );
+      const avatar = { ...data.avatar };
+      if (avatar.kind === 'photo') {
+        try {
+          avatar.photo = await normalizeAvatarPhoto(avatar.photo);
+        } catch {
+          throw new AppError(
+            'This picture could not be read. Choose another JPG, PNG, or WebP picture.',
+          );
+        }
+      }
+      const key = 'account_avatar.' + user.id;
+      await run(
+        'INSERT INTO system_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+        key,
+        JSON.stringify(avatar),
+      );
+      await audit(
+        user,
+        'account.icon_updated',
+        user.id,
+        null,
+        avatar.kind === 'photo' ? { kind: 'photo' } : avatar,
+      );
+      return { message: 'Account icon updated.' };
+    }
     if (action === 'employee.delete' || action === 'employee.restore') {
       requireRole(user, 'admin');
       const employee = await one('SELECT * FROM employees WHERE id=?', data.id);

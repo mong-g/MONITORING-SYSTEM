@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 const config: NextConfig = {
   distDir: process.env.ONYX_DIST_DIR || '.next',
   turbopack: { root: process.cwd() },
-  serverExternalPackages: ['pg', 'pdfkit'],
+  serverExternalPackages: ['pg', 'pdfkit', 'sharp'],
   outputFileTracingExcludes: { '*': ['.local/**', '.env*', 'tests/**'] },
   poweredByHeader: false,
   async headers() {

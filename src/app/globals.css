@@ -437,6 +437,158 @@ strong {
 .user-card > div {
   min-width: 0;
 }
+.account-avatar-button {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.account-avatar-button:focus-visible,
+.avatar-icon-grid button:focus-visible,
+.avatar-swatch:focus-visible {
+  outline: 2px solid var(--gold, #d6b163);
+  outline-offset: 4px;
+}
+.account-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  overflow: hidden;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.account-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.account-avatar-large {
+  width: 76px;
+  height: 76px;
+  font-size: 23px;
+}
+.avatar-color-gold {
+  color: #e4c27b;
+  background: #302a1d;
+}
+.avatar-color-blue {
+  color: #a2c7ff;
+  background: #202f47;
+}
+.avatar-color-green {
+  color: #8fe1ba;
+  background: #1d372e;
+}
+.avatar-color-purple {
+  color: #c5adf4;
+  background: #322741;
+}
+.avatar-color-rose {
+  color: #f4b0c5;
+  background: #422833;
+}
+.avatar-color-slate {
+  color: #c5cfde;
+  background: #2d3340;
+}
+.avatar-edit-mark {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  color: #e4c27b;
+  background: #202124;
+  border: 1px solid #5a4b2d;
+  border-radius: 50%;
+  padding: 2px;
+  box-sizing: content-box;
+}
+.top-avatar-button {
+  margin-left: 8px;
+}
+.top-avatar-button .account-avatar {
+  width: 30px;
+  height: 30px;
+}
+.avatar-preview {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.avatar-preview strong {
+  font-size: 17px;
+}
+.avatar-preview p,
+.avatar-upload p {
+  color: var(--muted, #aab1bd);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 6px 0 0;
+}
+.avatar-editor fieldset {
+  border: 0;
+  padding: 0;
+  margin: 24px 0;
+  min-width: 0;
+}
+.avatar-editor legend {
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.avatar-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+.avatar-icon-grid button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 2px;
+  background: rgba(10, 12, 14, 0.35);
+  cursor: pointer;
+}
+.avatar-icon-grid .is-selected {
+  border-color: #d6b163;
+  background: rgba(214, 177, 99, 0.14);
+}
+.avatar-color-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.avatar-swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  cursor: pointer;
+}
+.avatar-upload input {
+  display: none;
+}
+.avatar-editor .form-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .avatar-icon-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
 .user-card strong {
   display: block;
   font-size: 11px;

@@ -2,6 +2,8 @@
 
 One System. Every Schedule. Instant Availability.
 
+Every department account can personalize its own icon: click the account icon in the top-right corner or the sidebar, choose an icon and color or upload a JPG/PNG/WebP picture (up to 5 MB), then click **Save icon**. **Reset to initials** restores the default. Pictures are cropped and resized to 96×96, validated again on the server, and saved privately in the database. Choices persist across sign-ins and devices; changing an icon does not change account permissions. Existing databases need no migration for this feature.
+
 A working **Phase 1 application** for employee scheduling, attendance, leave approval, and concierge availability. It supports local SQLite and hosted PostgreSQL through `DATABASE_URL`. The Vercel target uses Neon PostgreSQL. The supplied specification is design context; the user's three-stage priority list defines the implemented scope.
 
 ## Production department accounts

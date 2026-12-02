@@ -10,6 +10,8 @@ import DepartmentRoster from './DepartmentRoster';
 import ScheduleEditor from './ScheduleEditor';
 import AdminLeaveEditor from './AdminLeaveEditor';
 import AccountPasswordManager from './AccountPasswordManager';
+import AccountAvatar from './AccountAvatar';
+import AccountAvatarEditor from './AccountAvatarEditor';
 import PasswordInput from './PasswordInput';
 import Modal from './Modal';
 import { companyCutoff } from '@/lib/roster';
@@ -536,13 +538,19 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             <LogOut size={18} /> Sign out
           </button>
           <div className="user-card">
-            <span className="user-initials">
-              {user.name
-                .split(' ')
-                .map((s: string) => s[0])
-                .slice(0, 2)
-                .join('')}
-            </span>
+            <button
+              className="account-avatar-button"
+              aria-label="Change your account icon"
+              title="Change your account icon"
+              disabled={busy || (it && !!user.must_change)}
+              onClick={() => {
+                setError('');
+                setModal({ kind: 'accountAvatar' });
+              }}
+            >
+              <AccountAvatar name={user.name} avatar={user.avatar} />
+              <Pencil size={10} className="avatar-edit-mark" />
+            </button>
             <div>
               <strong>{user.name}</strong>
               <small>
@@ -581,7 +589,18 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
             <strong className="clock">
               {time(now)} <span>PHT</span>
             </strong>
-            <span className="top-avatar">{user.name[0]}</span>
+            <button
+              className="account-avatar-button top-avatar-button"
+              aria-label="Change your account icon"
+              title="Change your account icon"
+              disabled={busy || (it && !!user.must_change)}
+              onClick={() => {
+                setError('');
+                setModal({ kind: 'accountAvatar' });
+              }}
+            >
+              <AccountAvatar name={user.name} avatar={user.avatar} />
+            </button>
           </div>
         </header>
         <main className="main-content">
@@ -2056,7 +2075,23 @@ export default function Workspace({ initial, view }: { initial: Row; view: strin
           </button>
         </div>
       )}
-      {modal && (
+      {modal?.kind === 'accountAvatar' && (
+        <Modal title="Change your account icon" onClose={closeModal} busy={busy}>
+          {error && (
+            <div className="error modal-error" role="alert">
+              {error}
+            </div>
+          )}
+          <AccountAvatarEditor
+            name={user.name}
+            initial={user.avatar}
+            busy={busy}
+            onCancel={closeModal}
+            onSave={(avatar) => action('account.avatar.save', { avatar })}
+          />
+        </Modal>
+      )}
+      {modal && modal.kind !== 'accountAvatar' && (
         <Modal
           title={
             modal.kind === 'adminLeave'

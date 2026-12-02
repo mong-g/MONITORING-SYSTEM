@@ -13,7 +13,7 @@
     "test:runtime": "node scripts/verify-runtime.mjs",
     "typecheck": "tsc --noEmit",
     "db:migrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/migrate-postgres.ts",
-    "test:postgres": "node --env-file=.env.pg-test --experimental-strip-types --test tests/service.test.ts tests/security.test.ts tests/retention.test.ts tests/postgres.test.ts tests/department-access.test.ts tests/it-security.test.ts tests/roster-order.test.ts",
+    "test:postgres": "node --env-file=.env.pg-test --experimental-strip-types --test tests/service.test.ts tests/security.test.ts tests/retention.test.ts tests/postgres.test.ts tests/department-access.test.ts tests/it-security.test.ts tests/roster-order.test.ts tests/account-avatar.test.ts",
     "db:initialize": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/initialize-database.ts",
     "db:import-sqlite": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/import-sqlite.ts",
     "db:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/check-database.ts",
@@ -31,7 +31,8 @@
     "pdfkit": "^0.17.2",
     "pg": "^8.23.1",
     "react": "19.2.3",
-    "react-dom": "19.2.3"
+    "react-dom": "19.2.3",
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
